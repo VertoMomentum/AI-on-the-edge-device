@@ -18,6 +18,7 @@ This document lists all functional, configuration, UI, and workflow differences 
 | **Anti-Spike Protection** | Rejects single readings only via rigid `MaxRateValue` | **Causal Plausibility Filter (`PlausibilityCheck`)** with physical flow envelope and multi-read post-gap confirmation (`ConfirmationsRequired`, `MaxConfirmedJump`) |
 | **Digit Consistency (`checkDigitConsistency`)** | Runs before `ChangeRateThreshold`; floating-point carry logic can cascade `+10`/`+100`/`+1000` carries on jitter or misread drums | Runs **after** `ChangeRateThreshold` deadband; exact `int64_t` arithmetic; time-aware modulus escalation; detects leading `0→9` drum glitches without masking multi-digit offsets |
 | **Rate Calculation Safety** | Direct division by elapsed minutes | Guards `FlowRateAct` against division by zero on sub-second intervals |
+| **OTA Updates** | Manual browser file upload only (`*.zip`, `*.bin`, `*.tfl`/`*.tflite`) | Adds **GitHub Release auto-check & one-click HTTPS Pull-OTA** (direct ESP32 download to SD card, size & header validation, auto-reboot) with configurable repo, prerelease toggle, and custom URL support; manual upload preserved |
 | **Web UI & Tooltips** | Standard post-processing fields | Exposes all new post-processing parameters + generated HTML tooltips; clearly identifies this build as a modified fork in header and *System → Info* |
 | **Maintenance / CI** | Standard GitHub Actions build | Adds self-hosted AI worker workflows (`issue-solver.yml`, `pr-assistant.yml`) and `.agents/AGENTS.md` |
 
@@ -75,7 +76,44 @@ main.CheckDigitIncreaseConsistency = false
 
 ---
 
-## 2. Web UI & License Attribution
+## 2. OTA Updates: GitHub Release Auto-Check & One-Click Pull-OTA
+
+### Motivation
+Upstream OTA requires manually downloading a release `.zip` archive to a computer or phone and uploading it back to the ESP32 through the browser. This fork adds GitHub Release detection directly on the **OTA Update** page and lets the ESP32 pull and validate update packages over HTTPS/HTTP on its own.
+
+### Web UI Features (`sd-card/html/ota_page.html`)
+* **Installed Firmware Display & Release Link:** Shows the currently installed firmware version (`/info?type=FirmwareVersion`, `/info?type=GitTag`) and links directly to the configured repository's GitHub Releases page.
+* **GitHub Release Auto-Check:** Queries `https://api.github.com/repos/<owner>/<repo>/releases?per_page=10` from the browser (automatically on page load when enabled, or on demand via **Check for Updates**), selects the preferred `AI-on-the-edge-device__update__*.zip` asset (falling back to `*.bin`), compares semantic versions against the installed tag, and shows status badges (*Update Available*, *Up to Date*, *Prerelease*, *Dev Build*).
+* **Configurable Settings:** Persists GitHub repository (`owner/repo`), **Include prereleases**, and **Automatically check for updates on page load** on the SD card (`/sdcard/config/ota_settings.json`).
+* **One-Click & Custom URL Pull-OTA:** Triggers on-device download and installation for the detected GitHub release or any manually entered `https://` / `http://` update URL, with live progress polling (automatically resumes if the page is reloaded mid-download) and automatic post-reboot reconnection.
+* **Manual Upload Preserved:** Existing browser file upload OTA (`*.zip`, `*.bin`, `*.tfl`/`*.tflite` with MD5 validation) remains fully available.
+
+### Firmware Pull-OTA Backend & Endpoints (`code/components/jomjol_fileserver_ota/`)
+
+| Endpoint | Method | Description |
+| :--- | :---: | :--- |
+| `/ota?task=settings` | `GET` / `POST` | Loads or persists GitHub OTA settings in `/sdcard/config/ota_settings.json` (`repo`, `includePrereleases`, `autoCheck`). |
+| `/ota?task=pull_start` | `POST` | Validates JSON payload (`url`, optional `filename`, optional `expectedSize`), rejects concurrent runs (`409 Conflict`), and launches the asynchronous `task_pull_ota` FreeRTOS task. |
+| `/ota?task=pull_status` | `GET` | Returns live Pull-OTA JSON status (`state`: `idle` / `downloading` / `installing` / `failed`, `progress`, `downloadedBytes`, `totalBytes`, `filename`, `error`). |
+
+### Persisted Settings (`/sdcard/config/ota_settings.json`)
+
+| JSON Key | Default | Description |
+| :--- | :---: | :--- |
+| `repo` | `VertoMomentum/AI-on-the-edge-device` | GitHub repository (`owner/repo`) queried for releases. |
+| `includePrereleases` | `false` | Whether prerelease GitHub releases (e.g. `v1.0.0-rc1`) are offered. |
+| `autoCheck` | `true` | Automatically check GitHub Releases when opening the OTA Update page. |
+
+### Safety, TLS & Build Details
+* **HTTPS & Redirect Support:** Enables `CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=y`, `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y`, `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y`, `CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y`, and `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` in `code/sdkconfig.defaults`, with explicit redirect handling (up to 10 hops for GitHub CDN release redirects) and 4 KB chunk streaming to `/sdcard/firmware/`.
+* **Input & Binary Validation (`ota_pull_helpers.h/.cpp`):**
+  * Strict `owner/repo` validation, `http://`/`https://` URL validation, and safe filename sanitization (rejects path traversal, hidden files, spaces, and disallowed extensions; Pull-OTA permits only `.zip` and `.bin`).
+  * Enforces `MAX_FILE_SIZE` (8 MB), verifies full transfer, `Content-Length` / `expectedSize` match, and binary magic headers (`PK` for `.zip`, `0xE9` ESP32 image magic byte for `.bin`) before writing `/sdcard/update.txt` and triggering reboot. Partial or invalid downloads are deleted automatically.
+* **HTTP Server & Unit Tests:** Increases `max_uri_handlers` from `41` to `45` in `code/main/server_main.cpp` and adds Unity tests in `code/test/components/jomjol_fileserver_ota/test_server_ota.cpp` (registered in `code/test/test_suite_flowcontroll.cpp`).
+
+---
+
+## 3. Web UI & License Attribution
 
 In compliance with Section 2 (*Obligation to Private Derivatives*) of [`Licence.md`](Licence.md):
 * `Licence.md` is preserved unchanged.
@@ -83,7 +121,7 @@ In compliance with Section 2 (*Obligation to Private Derivatives*) of [`Licence.
 
 ---
 
-## 3. Repository Automation & Developer Tooling
+## 4. Repository Automation & Developer Tooling
 
 * `.github/workflows/issue-solver.yml` & `.github/workflows/pr-assistant.yml` — Self-hosted sandboxed AI worker workflows (`vertomomentum-ai-worker[bot]`) pinned strictly to the fork repository (`GH_REPO`), initializing recursive submodules and verifying builds with `cd code && pio run --environment esp32cam`.
 * `.agents/AGENTS.md` — Project architecture, build hygiene, and license guidelines for contributors and automation.
