@@ -16,6 +16,7 @@ Compared to upstream [jomjol/AI-on-the-edge-device](https://github.com/jomjol/AI
 
 - 🛡️ **Causal Plausibility Anti-Spike Filter (`PlausibilityCheck`)** — enforces a physical flow-rate envelope (`AdaptiveChange`, `MaxFlowRate`) and requires consecutive consistent reads (`ConfirmationsRequired`, capped by `MaxConfirmedJump`) before accepting post-outage jumps.
 - 🔢 **Hardened Digit Consistency (`checkDigitConsistency`)** — applies `ChangeRateThreshold` deadband before carry checks, uses exact `int64` arithmetic, handles leading `0→9` drum glitches (e.g. `00884` → `99884`), and prevents cascading `+10` / `+100` / `+1000` carries.
+- 🔄 **GitHub Release Auto-Check & One-Click Pull-OTA** — checks GitHub Releases directly from the OTA Update page (with configurable repo and prerelease toggle) and lets the ESP32 download, validate, and install updates directly over HTTPS/HTTP.
 - ⚙️ **Web UI & Tooltips** — all new `[PostProcessing]` parameters are configurable in the Web UI with built-in tooltips, plus clear fork attribution in the header and *System → Info*.
 
 👉 **Full details, parameter table, and recommended config:** **[FORK_CHANGES.md](FORK_CHANGES.md)**

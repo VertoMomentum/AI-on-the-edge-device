@@ -1,6 +1,7 @@
 #include "server_ota.h"
 
 #include <string>
+#include <new>
 #include "string.h"
 
 #include "esp_private/esp_int_wdt.h"
@@ -10,10 +11,14 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include <esp_ota_ops.h>
 #include "esp_http_client.h"
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+#include "esp_crt_bundle.h"
+#endif
 #include "esp_flash_partitions.h"
 #include "esp_partition.h"
 #include <nvs.h>
@@ -21,8 +26,11 @@
 #include "nvs_flash.h"
 #include "driver/gpio.h"
 #include "errno.h"
+#include <cJSON.h>
 
 #include <sys/stat.h>
+
+#include "ota_pull_helpers.h"
 
 #include "MainFlowControl.h"
 #include "server_file.h"
@@ -51,6 +59,813 @@ static bool ota_update_task(std::string fn);
 
 std::string _file_name_update;
 bool initial_setup = false;
+
+namespace
+{
+
+constexpr size_t kPullOtaReadBufSize = 4096;
+constexpr int kPullOtaHttpRxBufSize = 4096;
+constexpr int kPullOtaHttpTxBufSize = 4096;
+constexpr int kPullOtaHttpTimeoutMs = 30000;
+constexpr int kPullOtaMaxRedirects = 10;
+constexpr int kPullOtaMaxReadTimeouts = 3;
+constexpr size_t kOtaPostMaxBodySize = 4096;
+constexpr uint32_t kPullOtaTaskStackSize = 10240;
+
+struct PullOtaStatus
+{
+    PullOtaState state = PullOtaState::IDLE;
+    int progress = 0;
+    int64_t downloadedBytes = 0;
+    int64_t totalBytes = 0;
+    std::string filename = "";
+    std::string error = "";
+};
+
+struct PullOtaTaskParams
+{
+    std::string url;
+    std::string filename;
+    int64_t expectedSize = 0;
+};
+
+SemaphoreHandle_t s_pull_ota_mutex = nullptr;
+PullOtaStatus s_pull_ota_status;
+
+void ensurePullOtaMutex()
+{
+    if (s_pull_ota_mutex == nullptr)
+    {
+        s_pull_ota_mutex = xSemaphoreCreateMutex();
+    }
+}
+
+bool isPullOtaInProgress()
+{
+    ensurePullOtaMutex();
+    bool active = false;
+    if (s_pull_ota_mutex != nullptr && xSemaphoreTake(s_pull_ota_mutex, pdMS_TO_TICKS(1000)) == pdTRUE)
+    {
+        active = (s_pull_ota_status.state == PullOtaState::DOWNLOADING ||
+                  s_pull_ota_status.state == PullOtaState::INSTALLING);
+        xSemaphoreGive(s_pull_ota_mutex);
+    }
+    return active;
+}
+
+PullOtaStatus getPullOtaStatusSnapshot()
+{
+    ensurePullOtaMutex();
+    PullOtaStatus snapshot;
+    if (s_pull_ota_mutex != nullptr && xSemaphoreTake(s_pull_ota_mutex, pdMS_TO_TICKS(1000)) == pdTRUE)
+    {
+        snapshot = s_pull_ota_status;
+        xSemaphoreGive(s_pull_ota_mutex);
+    }
+    return snapshot;
+}
+
+void updatePullOtaProgress(int64_t downloaded, int64_t total, PullOtaState state, bool completed)
+{
+    ensurePullOtaMutex();
+    if (s_pull_ota_mutex != nullptr && xSemaphoreTake(s_pull_ota_mutex, pdMS_TO_TICKS(1000)) == pdTRUE)
+    {
+        s_pull_ota_status.state = state;
+        s_pull_ota_status.downloadedBytes = downloaded;
+        s_pull_ota_status.totalBytes = (total > 0) ? total : 0;
+        s_pull_ota_status.progress = computePullOtaProgress(downloaded, total, completed);
+        if (state != PullOtaState::FAILED)
+        {
+            s_pull_ota_status.error.clear();
+        }
+        xSemaphoreGive(s_pull_ota_mutex);
+    }
+}
+
+void setPullOtaFailed(const std::string &errorMsg)
+{
+    LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Pull-OTA failed: " + errorMsg);
+    ensurePullOtaMutex();
+    if (s_pull_ota_mutex != nullptr && xSemaphoreTake(s_pull_ota_mutex, pdMS_TO_TICKS(1000)) == pdTRUE)
+    {
+        s_pull_ota_status.state = PullOtaState::FAILED;
+        s_pull_ota_status.error = errorMsg;
+        xSemaphoreGive(s_pull_ota_mutex);
+    }
+}
+
+OtaSettings loadOtaSettings()
+{
+    OtaSettings settings;
+    FILE *fp = fopen(kOtaSettingsFilePath, "r");
+    if (fp == nullptr)
+    {
+        return settings;
+    }
+
+    std::string content;
+    char chunk[256];
+    size_t readLen = 0;
+    while ((readLen = fread(chunk, 1, sizeof(chunk), fp)) > 0 && content.size() < 2048)
+    {
+        content.append(chunk, readLen);
+    }
+    fclose(fp);
+
+    if (content.empty())
+    {
+        return settings;
+    }
+
+    cJSON *root = cJSON_Parse(content.c_str());
+    if (root == nullptr)
+    {
+        LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Malformed ota_settings.json, using defaults");
+        return settings;
+    }
+
+    if (cJSON_IsObject(root))
+    {
+        cJSON *repoItem = cJSON_GetObjectItemCaseSensitive(root, "repo");
+        if (cJSON_IsString(repoItem) && repoItem->valuestring != nullptr &&
+            isValidGitHubRepo(repoItem->valuestring))
+        {
+            settings.repo = repoItem->valuestring;
+        }
+
+        cJSON *preItem = cJSON_GetObjectItemCaseSensitive(root, "includePrereleases");
+        if (cJSON_IsBool(preItem))
+        {
+            settings.includePrereleases = cJSON_IsTrue(preItem);
+        }
+
+        cJSON *autoItem = cJSON_GetObjectItemCaseSensitive(root, "autoCheck");
+        if (cJSON_IsBool(autoItem))
+        {
+            settings.autoCheck = cJSON_IsTrue(autoItem);
+        }
+    }
+
+    cJSON_Delete(root);
+    return settings;
+}
+
+bool saveOtaSettings(const OtaSettings &settings)
+{
+    if (!isValidGitHubRepo(settings.repo))
+    {
+        return false;
+    }
+
+    MakeDir("/sdcard/config");
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr)
+    {
+        return false;
+    }
+
+    cJSON_AddStringToObject(root, "repo", settings.repo.c_str());
+    cJSON_AddBoolToObject(root, "includePrereleases", settings.includePrereleases);
+    cJSON_AddBoolToObject(root, "autoCheck", settings.autoCheck);
+
+    char *jsonStr = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (jsonStr == nullptr)
+    {
+        return false;
+    }
+
+    size_t jsonLen = strlen(jsonStr);
+    std::string tmpPath = std::string(kOtaSettingsFilePath) + ".tmp";
+
+    bool saved = false;
+    FILE *fp = fopen(tmpPath.c_str(), "w");
+    if (fp != nullptr)
+    {
+        size_t written = fwrite(jsonStr, 1, jsonLen, fp);
+        int closeRes = fclose(fp);
+        if (written == jsonLen && closeRes == 0)
+        {
+            DeleteFile(kOtaSettingsFilePath);
+            if (RenameFile(tmpPath, kOtaSettingsFilePath))
+            {
+                saved = true;
+            }
+            else
+            {
+                DeleteFile(tmpPath);
+            }
+        }
+        else
+        {
+            DeleteFile(tmpPath);
+        }
+    }
+
+    if (!saved)
+    {
+        FILE *directFp = fopen(kOtaSettingsFilePath, "w");
+        if (directFp != nullptr)
+        {
+            size_t written = fwrite(jsonStr, 1, jsonLen, directFp);
+            int closeRes = fclose(directFp);
+            saved = (written == jsonLen && closeRes == 0);
+        }
+    }
+
+    free(jsonStr);
+    return saved;
+}
+
+esp_err_t sendJsonResponse(httpd_req_t *req, const char *httpStatus, const std::string &jsonBody)
+{
+    httpd_resp_set_status(req, httpStatus);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, jsonBody.c_str(), jsonBody.length());
+}
+
+esp_err_t sendJsonError(httpd_req_t *req, const char *httpStatus, const std::string &errorMsg)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr)
+    {
+        return sendJsonResponse(req, httpStatus, "{\"error\":\"Internal error\"}");
+    }
+    cJSON_AddStringToObject(root, "error", errorMsg.c_str());
+    char *jsonStr = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (jsonStr == nullptr)
+    {
+        return sendJsonResponse(req, httpStatus, "{\"error\":\"Internal error\"}");
+    }
+    std::string body(jsonStr);
+    free(jsonStr);
+    return sendJsonResponse(req, httpStatus, body);
+}
+
+esp_err_t sendOtaSettingsJson(httpd_req_t *req, const OtaSettings &settings)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr)
+    {
+        return sendJsonError(req, HTTPD_500, "Out of memory");
+    }
+    cJSON_AddStringToObject(root, "repo", settings.repo.c_str());
+    cJSON_AddBoolToObject(root, "includePrereleases", settings.includePrereleases);
+    cJSON_AddBoolToObject(root, "autoCheck", settings.autoCheck);
+
+    char *jsonStr = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (jsonStr == nullptr)
+    {
+        return sendJsonError(req, HTTPD_500, "Out of memory");
+    }
+
+    std::string body(jsonStr);
+    free(jsonStr);
+    return sendJsonResponse(req, HTTPD_200, body);
+}
+
+esp_err_t sendPullStatusJson(httpd_req_t *req)
+{
+    PullOtaStatus status = getPullOtaStatusSnapshot();
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr)
+    {
+        return sendJsonError(req, HTTPD_500, "Out of memory");
+    }
+    cJSON_AddStringToObject(root, "state", pullOtaStateToString(status.state));
+    cJSON_AddNumberToObject(root, "progress", status.progress);
+    cJSON_AddNumberToObject(root, "downloadedBytes", static_cast<double>(status.downloadedBytes));
+    cJSON_AddNumberToObject(root, "totalBytes", static_cast<double>(status.totalBytes));
+    cJSON_AddStringToObject(root, "filename", status.filename.c_str());
+    cJSON_AddStringToObject(root, "error", status.error.c_str());
+
+    char *jsonStr = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (jsonStr == nullptr)
+    {
+        return sendJsonError(req, HTTPD_500, "Out of memory");
+    }
+
+    std::string body(jsonStr);
+    free(jsonStr);
+    return sendJsonResponse(req, HTTPD_200, body);
+}
+
+bool readHttpRequestBody(httpd_req_t *req, std::string &outBody, size_t maxBytes)
+{
+    outBody.clear();
+    if (req->content_len <= 0 || static_cast<size_t>(req->content_len) > maxBytes)
+    {
+        return false;
+    }
+
+    size_t remaining = static_cast<size_t>(req->content_len);
+    outBody.reserve(remaining);
+
+    char buf[256];
+    int timeouts = 0;
+    while (remaining > 0)
+    {
+        size_t toRead = (remaining < sizeof(buf)) ? remaining : sizeof(buf);
+        int received = httpd_req_recv(req, buf, toRead);
+        if (received <= 0)
+        {
+            if (received == HTTPD_SOCK_ERR_TIMEOUT)
+            {
+                timeouts++;
+                if (timeouts <= 3)
+                {
+                    continue;
+                }
+            }
+            return false;
+        }
+        outBody.append(buf, static_cast<size_t>(received));
+        remaining -= static_cast<size_t>(received);
+        timeouts = 0;
+    }
+    return true;
+}
+
+void task_pull_ota(void *pvParameter)
+{
+    PullOtaTaskParams *params = static_cast<PullOtaTaskParams *>(pvParameter);
+    if (params == nullptr)
+    {
+        setPullOtaFailed("Missing Pull-OTA parameters");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Starting Pull-OTA download: " + params->filename);
+    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "Pull-OTA URL: " + params->url);
+
+    MakeDir("/sdcard/firmware");
+    delete_all_in_directory("/sdcard/firmware");
+
+    std::string targetPath = "/sdcard/firmware/" + params->filename;
+    esp_http_client_handle_t client = nullptr;
+    FILE *fp = nullptr;
+    uint8_t *readBuf = nullptr;
+    std::string errMsg;
+    bool downloadOk = false;
+    int64_t downloadedBytes = 0;
+    int64_t effectiveTotal = params->expectedSize;
+
+    esp_http_client_config_t httpCfg = {};
+    httpCfg.url = params->url.c_str();
+    httpCfg.user_agent = "AI-on-the-edge-device-OTA";
+    httpCfg.method = HTTP_METHOD_GET;
+    httpCfg.timeout_ms = kPullOtaHttpTimeoutMs;
+    httpCfg.buffer_size = kPullOtaHttpRxBufSize;
+    httpCfg.buffer_size_tx = kPullOtaHttpTxBufSize;
+    httpCfg.max_redirection_count = kPullOtaMaxRedirects;
+    httpCfg.disable_auto_redirect = true;
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+    httpCfg.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
+
+    client = esp_http_client_init(&httpCfg);
+    if (client == nullptr)
+    {
+        errMsg = "Failed to initialize HTTP client";
+    }
+
+    int statusCode = -1;
+    int64_t contentLength = -1;
+
+    if (errMsg.empty())
+    {
+        int redirects = 0;
+        while (redirects <= kPullOtaMaxRedirects)
+        {
+            esp_err_t err = esp_http_client_open(client, 0);
+            if (err != ESP_OK)
+            {
+                errMsg = "Failed to open connection (err=" + std::to_string(err) + ")";
+                break;
+            }
+
+            contentLength = esp_http_client_fetch_headers(client);
+            if (contentLength < 0)
+            {
+                errMsg = "Failed to fetch HTTP response headers";
+                break;
+            }
+
+            statusCode = esp_http_client_get_status_code(client);
+            ESP_LOGI(TAG, "Pull-OTA HTTP status=%d, content_length=%lld (redirect %d)",
+                     statusCode, (long long)contentLength, redirects);
+
+            if (statusCode == 301 || statusCode == 302 || statusCode == 303 ||
+                statusCode == 307 || statusCode == 308)
+            {
+                if (redirects >= kPullOtaMaxRedirects)
+                {
+                    errMsg = "Too many HTTP redirects";
+                    break;
+                }
+
+                // Drain any cached/small redirect body via esp_http_client_read so
+                // response->buffer->raw_len is cleaned up even on same-host redirects.
+                char drainBuf[512];
+                for (int drainIter = 0; drainIter < 8; ++drainIter)
+                {
+                    int drained = esp_http_client_read(client, drainBuf, sizeof(drainBuf));
+                    if (drained <= 0)
+                    {
+                        break;
+                    }
+                }
+
+                err = esp_http_client_set_redirection(client);
+                if (err != ESP_OK)
+                {
+                    errMsg = "Failed to follow HTTP redirect (err=" + std::to_string(err) + ")";
+                    break;
+                }
+
+                esp_http_client_close(client);
+                redirects++;
+                continue;
+            }
+
+            break;
+        }
+    }
+
+    if (errMsg.empty() && statusCode != 200)
+    {
+        errMsg = "Server returned HTTP status " + std::to_string(statusCode);
+    }
+
+    if (errMsg.empty() && contentLength > static_cast<int64_t>(MAX_FILE_SIZE))
+    {
+        errMsg = "Update file exceeds maximum allowed size (" + std::string(MAX_FILE_SIZE_STR) + ")";
+    }
+
+    if (errMsg.empty())
+    {
+        if (contentLength > 0)
+        {
+            effectiveTotal = contentLength;
+        }
+        updatePullOtaProgress(0, effectiveTotal, PullOtaState::DOWNLOADING, false);
+
+        readBuf = static_cast<uint8_t *>(malloc(kPullOtaReadBufSize));
+        if (readBuf == nullptr)
+        {
+            errMsg = "Out of memory allocating download buffer";
+        }
+    }
+
+    if (errMsg.empty())
+    {
+        fp = fopen(targetPath.c_str(), "wb");
+        if (fp == nullptr)
+        {
+            errMsg = "Failed to open destination file on SD card";
+        }
+    }
+
+    uint8_t headerBytes[2] = {0, 0};
+    size_t headerBytesCount = 0;
+
+    if (errMsg.empty())
+    {
+        int readTimeouts = 0;
+        while (true)
+        {
+            int readLen = esp_http_client_read(client, reinterpret_cast<char *>(readBuf), kPullOtaReadBufSize);
+            if (readLen > 0)
+            {
+                readTimeouts = 0;
+
+                if (downloadedBytes + readLen > static_cast<int64_t>(MAX_FILE_SIZE))
+                {
+                    errMsg = "Downloaded file exceeds maximum allowed size (" + std::string(MAX_FILE_SIZE_STR) + ")";
+                    break;
+                }
+
+                for (int i = 0; i < readLen && headerBytesCount < sizeof(headerBytes); ++i)
+                {
+                    headerBytes[headerBytesCount++] = readBuf[i];
+                }
+
+                size_t written = fwrite(readBuf, 1, static_cast<size_t>(readLen), fp);
+                if (written != static_cast<size_t>(readLen))
+                {
+                    errMsg = "Failed to write update file to SD card (disk full?)";
+                    break;
+                }
+
+                downloadedBytes += readLen;
+                updatePullOtaProgress(downloadedBytes, effectiveTotal, PullOtaState::DOWNLOADING, false);
+            }
+            else if (readLen == 0)
+            {
+                break;
+            }
+            else if (readLen == -ESP_ERR_HTTP_EAGAIN)
+            {
+                readTimeouts++;
+                if (readTimeouts > kPullOtaMaxReadTimeouts)
+                {
+                    errMsg = "Download timed out";
+                    break;
+                }
+            }
+            else
+            {
+                errMsg = "Network error while reading update file";
+                break;
+            }
+        }
+    }
+
+    if (fp != nullptr)
+    {
+        if (fclose(fp) != 0 && errMsg.empty())
+        {
+            errMsg = "Failed to finalize update file on SD card";
+        }
+        fp = nullptr;
+    }
+
+    if (errMsg.empty())
+    {
+        if (!esp_http_client_is_complete_data_received(client))
+        {
+            errMsg = "Incomplete download from server";
+        }
+        else if (downloadedBytes <= 0)
+        {
+            errMsg = "Downloaded file is empty";
+        }
+        else if (contentLength > 0 && downloadedBytes != contentLength)
+        {
+            errMsg = "Downloaded size mismatch (received " + std::to_string(downloadedBytes) +
+                     " of " + std::to_string(contentLength) + " bytes)";
+        }
+        else if (params->expectedSize > 0 && downloadedBytes != params->expectedSize)
+        {
+            errMsg = "File size mismatch against release asset (received " + std::to_string(downloadedBytes) +
+                     ", expected " + std::to_string(params->expectedSize) + " bytes)";
+        }
+        else if (!isValidOtaMagicHeader(params->filename, headerBytes, headerBytesCount))
+        {
+            errMsg = "Downloaded file has an invalid header for " + params->filename;
+        }
+        else
+        {
+            downloadOk = true;
+        }
+    }
+
+    if (readBuf != nullptr)
+    {
+        free(readBuf);
+        readBuf = nullptr;
+    }
+
+    if (client != nullptr)
+    {
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        client = nullptr;
+    }
+
+    if (!downloadOk)
+    {
+        unlink(targetPath.c_str());
+        delete params;
+        setPullOtaFailed(errMsg.empty() ? "Pull-OTA download failed" : errMsg);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Pull-OTA download complete (" + std::to_string(downloadedBytes) + " bytes): " + targetPath);
+
+    FILE *updateFile = fopen("/sdcard/update.txt", "w");
+    if (updateFile == nullptr)
+    {
+        unlink(targetPath.c_str());
+        delete params;
+        setPullOtaFailed("Failed to create /sdcard/update.txt");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    size_t pathWritten = fwrite(targetPath.c_str(), 1, targetPath.length(), updateFile);
+    int updateClose = fclose(updateFile);
+    if (pathWritten != targetPath.length() || updateClose != 0)
+    {
+        DeleteFile("/sdcard/update.txt");
+        unlink(targetPath.c_str());
+        delete params;
+        setPullOtaFailed("Failed to write /sdcard/update.txt");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    int64_t finalTotal = (effectiveTotal > 0) ? effectiveTotal : downloadedBytes;
+    updatePullOtaProgress(downloadedBytes, finalTotal, PullOtaState::INSTALLING, true);
+    delete params;
+
+    LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Pull-OTA update staged in /sdcard/update.txt; triggering reboot");
+
+    // Allow web UI polling to observe the "installing" state before reboot sequence begins
+    vTaskDelay(1500 / portTICK_PERIOD_MS);
+    doReboot();
+
+    vTaskDelete(NULL);
+}
+
+esp_err_t handler_ota_post(httpd_req_t *req)
+{
+    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "handler_ota_post");
+
+    char _query[200] = {0};
+    char _valuechar[30] = {0};
+    std::string _task = "";
+
+    if (httpd_req_get_url_query_str(req, _query, sizeof(_query)) == ESP_OK)
+    {
+        if (httpd_query_key_value(_query, "task", _valuechar, sizeof(_valuechar)) == ESP_OK)
+        {
+            _task = std::string(_valuechar);
+        }
+    }
+
+    std::string body;
+    if (!readHttpRequestBody(req, body, kOtaPostMaxBodySize))
+    {
+        return sendJsonError(req, HTTPD_400, "Invalid or oversized request body");
+    }
+
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (root == nullptr || !cJSON_IsObject(root))
+    {
+        if (root != nullptr)
+        {
+            cJSON_Delete(root);
+        }
+        return sendJsonError(req, HTTPD_400, "Malformed JSON payload");
+    }
+
+    if (_task == "settings")
+    {
+        OtaSettings settings = loadOtaSettings();
+
+        cJSON *repoItem = cJSON_GetObjectItemCaseSensitive(root, "repo");
+        if (!cJSON_IsString(repoItem) || repoItem->valuestring == nullptr)
+        {
+            cJSON_Delete(root);
+            return sendJsonError(req, HTTPD_400, "Missing 'repo' field");
+        }
+
+        std::string repo(repoItem->valuestring);
+        if (!isValidGitHubRepo(repo))
+        {
+            cJSON_Delete(root);
+            return sendJsonError(req, HTTPD_400, "Invalid GitHub repository format (expected owner/repo)");
+        }
+        settings.repo = repo;
+
+        cJSON *preItem = cJSON_GetObjectItemCaseSensitive(root, "includePrereleases");
+        if (cJSON_IsBool(preItem))
+        {
+            settings.includePrereleases = cJSON_IsTrue(preItem);
+        }
+
+        cJSON *autoItem = cJSON_GetObjectItemCaseSensitive(root, "autoCheck");
+        if (cJSON_IsBool(autoItem))
+        {
+            settings.autoCheck = cJSON_IsTrue(autoItem);
+        }
+
+        cJSON_Delete(root);
+
+        if (!saveOtaSettings(settings))
+        {
+            return sendJsonError(req, HTTPD_500, "Failed to persist OTA settings on SD card");
+        }
+
+        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Saved GitHub OTA settings: repo=" + settings.repo);
+        return sendOtaSettingsJson(req, settings);
+    }
+
+    if (_task == "pull_start")
+    {
+        cJSON *urlItem = cJSON_GetObjectItemCaseSensitive(root, "url");
+        if (!cJSON_IsString(urlItem) || urlItem->valuestring == nullptr)
+        {
+            cJSON_Delete(root);
+            return sendJsonError(req, HTTPD_400, "Missing 'url' field");
+        }
+
+        std::string url(urlItem->valuestring);
+        if (!isValidPullOtaUrl(url))
+        {
+            cJSON_Delete(root);
+            return sendJsonError(req, HTTPD_400, "Invalid Pull-OTA URL (must be http:// or https://)");
+        }
+
+        std::string rawFilename;
+        cJSON *fnItem = cJSON_GetObjectItemCaseSensitive(root, "filename");
+        if (cJSON_IsString(fnItem) && fnItem->valuestring != nullptr)
+        {
+            rawFilename = fnItem->valuestring;
+        }
+
+        std::string safeFilename = sanitizeOtaFilename(rawFilename, url);
+        if (safeFilename.empty())
+        {
+            cJSON_Delete(root);
+            return sendJsonError(req, HTTPD_400, "Invalid update filename (must be a safe .zip or .bin filename)");
+        }
+
+        int64_t expectedSize = 0;
+        cJSON *sizeItem = cJSON_GetObjectItemCaseSensitive(root, "expectedSize");
+        if (cJSON_IsNumber(sizeItem))
+        {
+            if (sizeItem->valuedouble < 0 || sizeItem->valuedouble > static_cast<double>(MAX_FILE_SIZE))
+            {
+                cJSON_Delete(root);
+                return sendJsonError(req, HTTPD_400, "Requested update file exceeds maximum allowed size (" + std::string(MAX_FILE_SIZE_STR) + ")");
+            }
+            expectedSize = static_cast<int64_t>(sizeItem->valuedouble);
+        }
+
+        cJSON_Delete(root);
+
+        ensurePullOtaMutex();
+        if (s_pull_ota_mutex == nullptr || xSemaphoreTake(s_pull_ota_mutex, pdMS_TO_TICKS(1000)) != pdTRUE)
+        {
+            return sendJsonError(req, HTTPD_500, "Failed to acquire OTA state lock");
+        }
+
+        if (s_pull_ota_status.state == PullOtaState::DOWNLOADING ||
+            s_pull_ota_status.state == PullOtaState::INSTALLING)
+        {
+            xSemaphoreGive(s_pull_ota_mutex);
+            return sendJsonError(req, "409 Conflict", "A Pull-OTA update is already in progress");
+        }
+
+        PullOtaTaskParams *params = new (std::nothrow) PullOtaTaskParams{url, safeFilename, expectedSize};
+        if (params == nullptr)
+        {
+            xSemaphoreGive(s_pull_ota_mutex);
+            return sendJsonError(req, HTTPD_500, "Out of memory");
+        }
+
+        s_pull_ota_status.state = PullOtaState::DOWNLOADING;
+        s_pull_ota_status.progress = 0;
+        s_pull_ota_status.downloadedBytes = 0;
+        s_pull_ota_status.totalBytes = expectedSize;
+        s_pull_ota_status.filename = safeFilename;
+        s_pull_ota_status.error.clear();
+
+        BaseType_t taskRes = xTaskCreate(&task_pull_ota, "task_pull_ota", kPullOtaTaskStackSize, params, tskIDLE_PRIORITY + 2, NULL);
+        if (taskRes != pdPASS)
+        {
+            delete params;
+            s_pull_ota_status.state = PullOtaState::FAILED;
+            s_pull_ota_status.error = "Failed to start Pull-OTA download task";
+            xSemaphoreGive(s_pull_ota_mutex);
+            return sendJsonError(req, HTTPD_500, "Failed to start Pull-OTA download task");
+        }
+
+        xSemaphoreGive(s_pull_ota_mutex);
+
+        cJSON *resp = cJSON_CreateObject();
+        if (resp == nullptr)
+        {
+            return sendJsonResponse(req, HTTPD_200, "{\"status\":\"started\"}");
+        }
+        cJSON_AddStringToObject(resp, "status", "started");
+        cJSON_AddStringToObject(resp, "filename", safeFilename.c_str());
+        char *respStr = cJSON_PrintUnformatted(resp);
+        cJSON_Delete(resp);
+        if (respStr == nullptr)
+        {
+            return sendJsonResponse(req, HTTPD_200, "{\"status\":\"started\"}");
+        }
+        std::string respBody(respStr);
+        free(respStr);
+        return sendJsonResponse(req, HTTPD_200, respBody);
+    }
+
+    cJSON_Delete(root);
+    return sendJsonError(req, HTTPD_400, "Unknown OTA POST task");
+}
+
+} // namespace
 
 void task_do_Update_ZIP(void *pvParameter)
 {
@@ -375,9 +1190,26 @@ esp_err_t handler_ota_update(httpd_req_t *req)
         }
     }
 
+    if (_task.compare("settings") == 0)
+    {
+        OtaSettings settings = loadOtaSettings();
+        return sendOtaSettingsJson(req, settings);
+    }
+
+    if (_task.compare("pull_status") == 0)
+    {
+        return sendPullStatusJson(req);
+    }
+
     if (_task.compare("emptyfirmwaredir") == 0)
     {
+        if (isPullOtaInProgress())
+        {
+            return sendJsonError(req, "409 Conflict", "A Pull-OTA update is currently in progress");
+        }
+
         ESP_LOGD(TAG, "Start empty directory /firmware");
+        MakeDir("/sdcard/firmware");
         delete_all_in_directory("/sdcard/firmware");
         std::string zw = "firmware directory deleted - v2\n";
         ESP_LOGD(TAG, "%s", zw.c_str());
@@ -637,12 +1469,19 @@ esp_err_t handler_reboot(httpd_req_t *req)
 void register_server_ota_sdcard_uri(httpd_handle_t server)
 {
     ESP_LOGI(TAG, "Registering URI handlers");
+    ensurePullOtaMutex();
 
     httpd_uri_t camuri = {};
     camuri.method = HTTP_GET;
     camuri.uri = "/ota";
     camuri.handler = APPLY_BASIC_AUTH_FILTER(handler_ota_update);
     camuri.user_ctx = (void *)"Do OTA";
+    httpd_register_uri_handler(server, &camuri);
+
+    camuri.method = HTTP_POST;
+    camuri.uri = "/ota";
+    camuri.handler = APPLY_BASIC_AUTH_FILTER(handler_ota_post);
+    camuri.user_ctx = (void *)"Do OTA POST";
     httpd_register_uri_handler(server, &camuri);
 
     camuri.method = HTTP_GET;
