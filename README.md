@@ -5,13 +5,25 @@
 >
 > - **Original project & authors:** [jomjol/AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device) (jomjol & contributors)
 > - **License:** Distributed under the unchanged [Dual Use License (Licence.md)](Licence.md) (private, non-commercial use only).
-> - **Key modifications in this fork:** Causal plausibility check, flow-rate envelope, multi-read confirmation, and hardened digit-consistency post-processing to prevent implausible meter reading spikes.
+> - **All changes compared to upstream:** See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the complete comparison, new parameters, and recommended settings.
 
-<h1 align="center">AI on the Edge Device (Modified Fork): Digitizing Your non-digital meters with an ESP32-CAM</h1>
+<h1 align="center">AI on the Edge Device (VertoMomentum Fork): Digitizing Your non-digital meters with an ESP32-CAM</h1>
 <br>
-<br>
+
+## What's Different in This Fork ✨
+
+Compared to upstream [jomjol/AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device), this fork focuses on **preventing implausible multi-cubic-meter reading spikes** and improving robustness for Home Assistant energy/water statistics:
+
+- 🛡️ **Causal Plausibility Anti-Spike Filter (`PlausibilityCheck`)** — enforces a physical flow-rate envelope (`AdaptiveChange`, `MaxFlowRate`) and requires consecutive consistent reads (`ConfirmationsRequired`, capped by `MaxConfirmedJump`) before accepting post-outage jumps.
+- 🔢 **Hardened Digit Consistency (`checkDigitConsistency`)** — applies `ChangeRateThreshold` deadband before carry checks, uses exact `int64` arithmetic, handles leading `0→9` drum glitches (e.g. `00884` → `99884`), and prevents cascading `+10` / `+100` / `+1000` carries.
+- ⚙️ **Web UI & Tooltips** — all new `[PostProcessing]` parameters are configurable in the Web UI with built-in tooltips, plus clear fork attribution in the header and *System → Info*.
+
+👉 **Full details, parameter table, and recommended config:** **[FORK_CHANGES.md](FORK_CHANGES.md)**
+
+---
 
 ## Table of Contents
+- [What's Different in This Fork ✨](#whats-different-in-this-fork-) ([Full Changelog](FORK_CHANGES.md))
 - [Key Features 🚀](#key-features-)
 - [Workflow 🔧](#workflow-)
 - [Impressions 📷](#impressions-)

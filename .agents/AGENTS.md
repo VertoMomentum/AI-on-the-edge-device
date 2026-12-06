@@ -50,6 +50,7 @@ pio run --environment esp32cam
   4. Tooltip Markdown file (`param-docs/parameter-pages/<Section>/<Param>.md`).
   5. Unit tests under `code/test/` when touching post-processing or parsing logic.
 * **Security & Secrets:** Never hardcode Wi-Fi passwords, MQTT credentials, API tokens, or local private IP addresses.
+* **Fork Changelog:** Whenever you add or modify user-facing features in this fork, update [`FORK_CHANGES.md`](../FORK_CHANGES.md) (and the short summary in `README.md` if it is a major feature) so differences from upstream `jomjol/AI-on-the-edge-device` remain clearly documented.
 
 ---
 
