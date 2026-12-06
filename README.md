@@ -1,4 +1,13 @@
-<h1 align="center">AI on the Edge Device: Digitizing Your non-digital meters with an ESP32-CAM</h1>
+> [!NOTE]
+> **Modified Private Fork Notice**
+>
+> This repository is a **private, modified fork** maintained by **VertoMomentum** and is **not** provided by or affiliated with the original licensor.
+>
+> - **Original project & authors:** [jomjol/AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device) (jomjol & contributors)
+> - **License:** Distributed under the unchanged [Dual Use License (Licence.md)](Licence.md) (private, non-commercial use only).
+> - **Key modifications in this fork:** Causal plausibility check, flow-rate envelope, multi-read confirmation, and hardened digit-consistency post-processing to prevent implausible meter reading spikes.
+
+<h1 align="center">AI on the Edge Device (Modified Fork): Digitizing Your non-digital meters with an ESP32-CAM</h1>
 <br>
 <br>
 
