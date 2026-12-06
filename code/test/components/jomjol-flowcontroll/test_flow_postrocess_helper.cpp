@@ -173,3 +173,13 @@ void setContinuousLastDigit(UnderTestPost* _underTestPost, bool _continuousLastD
         (*NUMBERS)[_n]->ContinuousLastDigit = _continuousLastDigit;
     }
 }
+
+void activatePreValue(UnderTestPost* _underTestPost, double _preValue, time_t _timestamp) {
+    _underTestPost->PreValueUse = true;
+    std::vector<NumberPost*>* NUMBERS = _underTestPost->GetNumbers();
+    for (int _n = 0; _n < (*NUMBERS).size(); ++_n) {
+        (*NUMBERS)[_n]->PreValue = _preValue;
+        (*NUMBERS)[_n]->PreValueOkay = true;
+        (*NUMBERS)[_n]->timeStampLastPreValue = _timestamp;
+    }
+}

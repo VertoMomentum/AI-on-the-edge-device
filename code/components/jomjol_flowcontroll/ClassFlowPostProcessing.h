@@ -33,7 +33,8 @@ protected:
     string ShiftDecimal(string in, int _decShift);
 
     string ErsetzteN(string, double _prevalue);
-    double checkDigitConsistency(double input, int _decilamshift, bool _isanalog, double _preValue);
+    double checkDigitConsistency(double input, int _decilamshift, bool _isanalog, double _preValue, int _nachkomma = 0, double _maxCarryStep = 0.35, int _changeRateThreshold = 0);
+    void ResetPendingCandidate(NumberPost* _num);
 
     void InitNUMBERS();
 	
@@ -47,6 +48,10 @@ protected:
     void handleContinuousLastDigit(string _decsep, string _value);
     void handleChangeRateThreshold(string _decsep, string _value);
     void handlecheckDigitIncreaseConsistency(std::string _decsep, std::string _value);
+    void handlePlausibilityCheck(std::string _decsep, std::string _value);
+    void handleMaxFlowRate(std::string _decsep, std::string _value);
+    void handleMaxConfirmedJump(std::string _decsep, std::string _value);
+    void handleConfirmationsRequired(std::string _decsep, std::string _value);
 
     void WriteDataLog(int _index);
 

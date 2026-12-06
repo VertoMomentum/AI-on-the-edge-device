@@ -28,7 +28,8 @@ struct general {
 
 enum t_RateType {
     AbsoluteChange, // ignores the time difference; only the value difference is used comparison with NumberPost.maxRate
-    RateChange      // time difference is considered and a normalized rate is used for comparison with NumberPost.maxRate
+    RateChange,     // time difference is considered and a normalized rate is used for comparison with NumberPost.maxRate
+    AdaptiveChange  // causal time-aware physical flow envelope with multi-read confirmation for post-gap jumps
  };
 
 /**
@@ -65,6 +66,15 @@ struct NumberPost {
     int DecimalShiftInitial;    // decimalShiftInitial; same as decimalShift but is a const to reset decimalShift after calculations
     float AnalogToDigitTransitionStart; // AnalogToDigitTransitionStartValue; FIXME: need a better description; When is the digit > x.1, i.e. when does it start to tilt?
     bool ContinuousLastDigit;   // continuousLastDigit; last digit drum rolls continuously with the first analog pointer (drum = digit + pointer/10)
+    bool PlausibilityCheck;     // plausibilityCheck; enables physical flow-envelope and causal multi-read confirmation filter
+    double MaxFlowRate;         // maxFlowRate; maximum physically plausible flow rate in units/min (e.g. 0.05 m³/min = 3.0 m³/h)
+    double MaxConfirmedJump;    // maxConfirmedJump; hard upper bound on cumulative jump even after long offline gaps
+    int ConfirmationsRequired;  // confirmationsRequired; consecutive consistent reads required to accept a post-gap jump
+    int pendingConfirmCount;    // runtime count of consecutive consistent reads in current candidate trajectory
+    double pendingFirstValue;   // first value observed in current candidate trajectory
+    time_t pendingFirstTime;    // timestamp when pendingFirstValue was first observed
+    double pendingLastValue;    // most recent value observed in current candidate trajectory
+    time_t pendingLastTime;     // timestamp of pendingLastValue
     int Nachkomma;              // decimalPlaces; usually defined by the number of analog ROIs; affected by DecimalShift
 
     string DomoticzIdx;         // Domoticz counter Idx
