@@ -1,0 +1,197 @@
+name: AI Issue Solver (Self-Hosted ESP32 Sandbox)
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Issue number to solve'
+        required: true
+        type: number
+      model:
+        description: 'Gemini model to use'
+        required: false
+        type: choice
+        default: 'gemini-4-neon-high'
+        options:
+          - gemini-4-neon-high
+          - gemini-4-neon-medium
+          - gemini-4-carbon-high
+          - gemini-4-carbon-medium
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  solve-issue:
+    name: Solve Issue in ESP32 Sandbox
+    # Only run when triggered by 'nickelbert' via manual dispatch or adding the 'ai-solve' label
+    if: >
+      github.actor == 'nickelbert' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'issues' && github.event.label.name == 'ai-solve')
+      )
+    runs-on: self-hosted
+    timeout-minutes: 45
+    env:
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Fetch issue details & prepare branch
+        id: issue
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          AGENT_MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
+        run: |
+          ISSUE_NUM="${EVENT_ISSUE_NUMBER:-$INPUT_ISSUE_NUMBER}"
+          echo "issue_number=${ISSUE_NUM}" >> "$GITHUB_OUTPUT"
+
+          BRANCH_NAME="fix/issue-${ISSUE_NUM}"
+          echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+
+          ISSUE_TITLE=$(gh issue view "$ISSUE_NUM" --json title -q .title)
+          ISSUE_BODY=$(gh issue view "$ISSUE_NUM" --json body -q .body)
+
+          {
+            echo "issue_title<<EOF_TITLE"
+            echo "$ISSUE_TITLE"
+            echo "EOF_TITLE"
+            echo "issue_body<<EOF_BODY"
+            echo "$ISSUE_BODY"
+            echo "EOF_BODY"
+          } >> "$GITHUB_OUTPUT"
+
+          git config user.name "vertomomentum-ai-worker[bot]"
+          git config user.email "347802039+vertomomentum-ai-worker[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH_NAME"
+
+          gh issue comment "$ISSUE_NUM" --body "🤖 **AI Issue Solver started!**
+          Working on this issue inside the isolated \`antigravity-esp32-sandbox\` container on self-hosted runner \`$RUNNER_NAME\` (branch: \`${BRANCH_NAME}\`, model: \`${AGENT_MODEL}\`)."
+
+      - name: Solve issue & build firmware in Docker container
+        env:
+          ISSUE_NUM: ${{ steps.issue.outputs.issue_number }}
+          ISSUE_TITLE: ${{ steps.issue.outputs.issue_title }}
+          ISSUE_BODY: ${{ steps.issue.outputs.issue_body }}
+          AGENT_MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
+        run: |
+          HOST_UID=$(id -u)
+          HOST_GID=$(id -g)
+          export HOST_UID HOST_GID
+
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v agent-sandbox_pio-cache:/root/.platformio \
+            -v /home/dominik/.gemini:/root/.gemini \
+            -e ISSUE_NUM \
+            -e ISSUE_TITLE \
+            -e ISSUE_BODY \
+            -e AGENT_MODEL \
+            -e HOST_UID \
+            -e HOST_GID \
+            -w /workspace \
+            antigravity-esp32-sandbox:latest \
+            bash -c '
+              set -e
+              trap "chown -R ${HOST_UID}:${HOST_GID} /workspace" EXIT
+
+              PROMPT="You are an autonomous embedded C++ developer working on the AI-on-the-edge-device project (VertoMomentum fork for ESP32-CAM).
+              First, read .agents/AGENTS.md and Licence.md and strictly follow all project conventions, build rules, and licensing requirements.
+
+              Solve GitHub Issue #${ISSUE_NUM}:
+              Title: ${ISSUE_TITLE}
+
+              Description:
+              ${ISSUE_BODY}
+
+              Tasks:
+              1. Analyze the relevant code in the repository (/workspace). Note that the PlatformIO ESP-IDF project is located under /workspace/code/, Web UI templates under /workspace/sd-card/html/, default config under /workspace/sd-card/config/, and tooltip docs under /workspace/param-docs/.
+              2. Implement a clean fix/feature and update unit tests under code/test/ as appropriate (and Web UI / param-docs if configuration parameters change).
+              3. Verify firmware compilation using: cd /workspace/code && pio run --environment esp32cam
+              4. Fix any compiler errors until the esp32cam firmware build succeeds cleanly (compiled with -fno-exceptions).
+              5. Do NOT leave generated artifacts (such as sd-card/html/edit_config.html or unwanted changes to code/dependencies.lock) behind.
+              6. Do NOT run git commit or git push (the GitHub Actions workflow handles committing and pushing)."
+
+              echo "=== Starting Antigravity Agent (model: ${AGENT_MODEL}) ==="
+              agy --model "$AGENT_MODEL" --dangerously-skip-permissions --print "$PROMPT"
+
+              echo "=== Final Verification: Firmware Build (esp32cam) ==="
+              cd /workspace/code
+              pio run --environment esp32cam
+            '
+
+      - name: Commit changes, push branch & create Pull Request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUM: ${{ steps.issue.outputs.issue_number }}
+          ISSUE_TITLE: ${{ steps.issue.outputs.issue_title }}
+          BRANCH_NAME: ${{ steps.issue.outputs.branch_name }}
+          AGENT_MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
+        run: |
+          # Revert auto-rewritten dependencies.lock unless an idf_component.yml was intentionally changed
+          if ! git status --porcelain | grep -q 'idf_component\.yml'; then
+            git checkout -- code/dependencies.lock 2>/dev/null || true
+          fi
+          rm -f sd-card/html/edit_config.html
+
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No file changes detected."
+            gh issue comment "$ISSUE_NUM" --body "⚠️ The agent run completed, but no code changes were produced."
+            exit 1
+          fi
+
+          git add -A
+          git commit -m "fix: resolve issue #${ISSUE_NUM} (${ISSUE_TITLE})"
+          git push -u origin "$BRANCH_NAME" --force
+
+          PR_BODY=$(cat <<EOF
+          ## Automated Fix for Issue #${ISSUE_NUM}
+
+          Closes #${ISSUE_NUM}
+
+          ### Verification Summary
+          - ✅ Code changes generated inside isolated Docker sandbox (\`antigravity-esp32-sandbox:latest\`) using model \`${AGENT_MODEL}\`
+          - ✅ Firmware build (\`cd code && pio run --environment esp32cam\`) succeeded
+          EOF
+          )
+
+          PR_URL=$(gh pr create \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "fix: ${ISSUE_TITLE} (#${ISSUE_NUM})" \
+            --body "$PR_BODY" \
+            --assignee "nickelbert" \
+            --head "$BRANCH_NAME" \
+            --base "main")
+
+          gh issue comment "$ISSUE_NUM" --body "✅ **Pull Request created:** ${PR_URL} (assigned to @nickelbert)."
+
+      - name: Comment on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUM: ${{ steps.issue.outputs.issue_number || github.event.issue.number || inputs.issue_number }}
+          AGENT_MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
+        run: |
+          if [ -n "$ISSUE_NUM" ]; then
+            gh issue comment "$ISSUE_NUM" --body "❌ **AI Issue Solver failed** (model: \`${AGENT_MODEL}\`). Please check the [workflow run logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          fi
