@@ -600,4 +600,54 @@ void test_doFlowPP4() {
 
 }
 
+/**
+ * @brief Plausibility anti-spike filter and bounded checkDigitConsistency tests
+ */
+void test_doFlowPP_Plausibility() {
+        time_t nowTs;
+        time(&nowTs);
+
+        // 1. Minor backward pointer jitter (.90 -> .89) with CheckDigitIncreaseConsistency = true
+        // must be held at PreValue (984.90) instead of fabricating a +1.00 m³ carry (985.89).
+        UnderTestPost* undertestPost = init_do_flow({8.9f, 9.0f}, {0.0f, 0.0f, 9.0f, 8.0f, 4.0f}, Digit100, true, false, 0);
+        setAllowNegatives(undertestPost, false);
+        activatePreValue(undertestPost, 984.90, nowTs - 300);
+        std::string result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("984.90", result.c_str());
+        delete undertestPost;
+
+        // 2. Unplausible multi-digit mismatch (PreValue = 893.70, raw = 882.60) with CheckDigitIncreaseConsistency = true
+        // must NOT cascade carries into +88.90 m³ (982.60); must reject as negative rate.
+        undertestPost = init_do_flow({6.0f, 0.0f}, {0.0f, 0.0f, 8.0f, 8.0f, 2.0f}, Digit100, true, false, 0);
+        setAllowNegatives(undertestPost, false);
+        activatePreValue(undertestPost, 893.70, nowTs - 300);
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("", result.c_str());
+        delete undertestPost;
+
+        // 3. Leading-zero CNN glitch (99884.11 when PreValue = 884.08) is repaired to 884.11 when CheckDigitIncreaseConsistency = true,
+        // and rejected when CheckDigitIncreaseConsistency = false.
+        undertestPost = init_do_flow({1.1f, 1.0f}, {9.8f, 9.65f, 8.0f, 8.0f, 4.0f}, Digit100, true, false, 0);
+        setAllowNegatives(undertestPost, false);
+        activatePreValue(undertestPost, 884.08, nowTs - 300);
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("884.11", result.c_str());
+        delete undertestPost;
+
+        undertestPost = init_do_flow({1.1f, 1.0f}, {9.8f, 9.65f, 8.0f, 8.0f, 4.0f}, Digit100, false, false, 0);
+        setAllowNegatives(undertestPost, false);
+        activatePreValue(undertestPost, 884.08, nowTs - 300);
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("", result.c_str());
+        delete undertestPost;
+
+        // 4. Genuine delayed multi-digit zero crossing (899.98 -> raw 899.02) increments cleanly to 900.02.
+        undertestPost = init_do_flow({0.0f, 2.0f}, {0.0f, 0.0f, 8.0f, 9.0f, 9.0f}, Digit100, true, false, 0);
+        setAllowNegatives(undertestPost, false);
+        activatePreValue(undertestPost, 899.98, nowTs - 300);
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("900.02", result.c_str());
+        delete undertestPost;
+}
+
 

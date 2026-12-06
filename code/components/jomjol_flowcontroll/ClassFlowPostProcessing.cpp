@@ -4,6 +4,9 @@
 
 #include <iomanip>
 #include <sstream>
+#include <cmath>
+#include <cstdint>
+#include <algorithm>
 
 #include <time.h>
 
@@ -134,6 +137,8 @@ bool ClassFlowPostProcessing::SetPreValue(double _newvalue, string _numbers, boo
                 localtime(&(NUMBERS[j]->timeStampLastPreValue));
             }
 
+            ResetPendingCandidate(NUMBERS[j]);
+
             //ESP_LOGD(TAG, "Found %d! - set to %.8f", j,  NUMBERS[j]->PreValue);
             
             UpdatePreValueINI = true;   // Only update prevalue file if a new value is set
@@ -214,6 +219,7 @@ bool ClassFlowPostProcessing::LoadPreValue(void) {
                     else {
                         NUMBERS[j]->PreValueOkay = true;
                     }
+                    ResetPendingCandidate(NUMBERS[j]);
                 }
             }
 
@@ -269,6 +275,7 @@ bool ClassFlowPostProcessing::LoadPreValue(void) {
 
         NUMBERS[0]->Value = NUMBERS[0]->PreValue;
         NUMBERS[0]->ReturnValue = to_string(NUMBERS[0]->Value);
+        ResetPendingCandidate(NUMBERS[0]);
 
         if (NUMBERS[0]->digit_roi || NUMBERS[0]->analog_roi) {
             NUMBERS[0]->ReturnValue = RundeOutput(NUMBERS[0]->Value, NUMBERS[0]->Nachkomma);
@@ -492,6 +499,9 @@ void ClassFlowPostProcessing::handleMaxRateType(string _decsep, string _value) {
         if (toUpper(_value) == "RATECHANGE") {
             _zwdc = RateChange;
         }
+        else if (toUpper(_value) == "ADAPTIVECHANGE") {
+            _zwdc = AdaptiveChange;
+        }
 
         // Set to default first (if nothing else is set)			
         if ((_digit == "default") || (NUMBERS[j]->name == _digit)) {
@@ -576,6 +586,109 @@ void ClassFlowPostProcessing::handlecheckDigitIncreaseConsistency(std::string _d
     }
 }
 
+void ClassFlowPostProcessing::ResetPendingCandidate(NumberPost* _num) {
+    if (!_num) {
+        return;
+    }
+    _num->pendingConfirmCount = 0;
+    _num->pendingFirstValue = 0.0;
+    _num->pendingFirstTime = 0;
+    _num->pendingLastValue = 0.0;
+    _num->pendingLastTime = 0;
+}
+
+void ClassFlowPostProcessing::handlePlausibilityCheck(std::string _decsep, std::string _value) {
+    std::string _digit;
+    int _pospunkt = _decsep.find_first_of(".");
+
+    if (_pospunkt > -1) {
+        _digit = _decsep.substr(0, _pospunkt);
+    }
+    else {
+        _digit = "default";
+    }
+
+    for (int j = 0; j < NUMBERS.size(); ++j) {
+        bool _rt = alphanumericToBoolean(_value);
+
+        if ((_digit == "default") || (NUMBERS[j]->name == _digit)) {
+            NUMBERS[j]->PlausibilityCheck = _rt;
+        }
+    }
+}
+
+void ClassFlowPostProcessing::handleMaxFlowRate(std::string _decsep, std::string _value) {
+    std::string _digit;
+    int _pospunkt = _decsep.find_first_of(".");
+
+    if (_pospunkt > -1) {
+        _digit = _decsep.substr(0, _pospunkt);
+    }
+    else {
+        _digit = "default";
+    }
+
+    for (int j = 0; j < NUMBERS.size(); ++j) {
+        double _zwdc = 0.05;
+
+        if (isStringNumeric(_value)) {
+            _zwdc = std::stod(_value);
+        }
+
+        if (_zwdc > 0.0 && ((_digit == "default") || (NUMBERS[j]->name == _digit))) {
+            NUMBERS[j]->MaxFlowRate = _zwdc;
+        }
+    }
+}
+
+void ClassFlowPostProcessing::handleMaxConfirmedJump(std::string _decsep, std::string _value) {
+    std::string _digit;
+    int _pospunkt = _decsep.find_first_of(".");
+
+    if (_pospunkt > -1) {
+        _digit = _decsep.substr(0, _pospunkt);
+    }
+    else {
+        _digit = "default";
+    }
+
+    for (int j = 0; j < NUMBERS.size(); ++j) {
+        double _zwdc = 3.0;
+
+        if (isStringNumeric(_value)) {
+            _zwdc = std::stod(_value);
+        }
+
+        if (_zwdc > 0.0 && ((_digit == "default") || (NUMBERS[j]->name == _digit))) {
+            NUMBERS[j]->MaxConfirmedJump = _zwdc;
+        }
+    }
+}
+
+void ClassFlowPostProcessing::handleConfirmationsRequired(std::string _decsep, std::string _value) {
+    std::string _digit;
+    int _pospunkt = _decsep.find_first_of(".");
+
+    if (_pospunkt > -1) {
+        _digit = _decsep.substr(0, _pospunkt);
+    }
+    else {
+        _digit = "default";
+    }
+
+    for (int j = 0; j < NUMBERS.size(); ++j) {
+        int _zwdc = 3;
+
+        if (isStringNumeric(_value)) {
+            _zwdc = std::stoi(_value);
+        }
+
+        if (_zwdc >= 1 && ((_digit == "default") || (NUMBERS[j]->name == _digit))) {
+            NUMBERS[j]->ConfirmationsRequired = _zwdc;
+        }
+    }
+}
+
 bool ClassFlowPostProcessing::ReadParameter(FILE* pfile, string& aktparamgraph) {
     std::vector<string> splitted;
     int _n;
@@ -645,6 +758,22 @@ bool ClassFlowPostProcessing::ReadParameter(FILE* pfile, string& aktparamgraph) 
 
         if ((toUpper(_param) == "CONTINUOUSLASTDIGIT") && (splitted.size() > 1)) {
             handleContinuousLastDigit(splitted[0], splitted[1]);
+        }
+
+        if ((toUpper(_param) == "PLAUSIBILITYCHECK") && (splitted.size() > 1)) {
+            handlePlausibilityCheck(splitted[0], splitted[1]);
+        }
+
+        if ((toUpper(_param) == "MAXFLOWRATE") && (splitted.size() > 1)) {
+            handleMaxFlowRate(splitted[0], splitted[1]);
+        }
+
+        if ((toUpper(_param) == "MAXCONFIRMEDJUMP") && (splitted.size() > 1)) {
+            handleMaxConfirmedJump(splitted[0], splitted[1]);
+        }
+
+        if ((toUpper(_param) == "CONFIRMATIONSREQUIRED") && (splitted.size() > 1)) {
+            handleConfirmationsRequired(splitted[0], splitted[1]);
         }
 
         if ((toUpper(_param) == "PREVALUEAGESTARTUP") && (splitted.size() > 1)) {
@@ -722,6 +851,11 @@ void ClassFlowPostProcessing::InitNUMBERS() {
         _number->isExtendedResolution = false;
         _number->AnalogToDigitTransitionStart=9.2;
         _number->ContinuousLastDigit = false;
+        _number->PlausibilityCheck = true;
+        _number->MaxFlowRate = 0.05;
+        _number->MaxConfirmedJump = 3.0;
+        _number->ConfirmationsRequired = 3;
+        ResetPendingCandidate(_number);
         _number->ChangeRateThreshold = 2;
 
         _number->Value = 0; // last value read out, incl. corrections
@@ -730,6 +864,9 @@ void ClassFlowPostProcessing::InitNUMBERS() {
         _number->PreValue = 0; // last value read out well
         _number->ReturnPreValue = "";
         _number->ErrorMessageText = ""; // Error message for consistency check
+        _number->timeStampLastValue = 0;
+        _number->timeStampLastPreValue = 0;
+        _number->timeStampTimeUTC = 0;
 
         _number->Nachkomma = _number->AnzahlAnalog;
 
@@ -812,7 +949,9 @@ bool ClassFlowPostProcessing::doFlow(string zwtime) {
 
         // calculate time difference
         // double LastValueTimeDifference = difftime(imagetime, NUMBERS[j]->timeStampLastValue);         // in seconds
-        double LastPreValueTimeDifference = difftime(imagetime, NUMBERS[j]->timeStampLastPreValue);   // in seconds
+        double LastPreValueTimeDifference = (NUMBERS[j]->timeStampLastPreValue > 0)
+            ? difftime(imagetime, NUMBERS[j]->timeStampLastPreValue)
+            : 0.0;   // in seconds
 
         // Update decimal point, as the decimal places can also change when changing from CNNType Auto --> xyz:
         UpdateNachkommaDecimalShift();
@@ -903,82 +1042,109 @@ bool ClassFlowPostProcessing::doFlow(string zwtime) {
             ESP_LOGD(TAG, "After setting the Value: Value %f and as double is %f", NUMBERS[j]->Value, std::stod(NUMBERS[j]->ReturnValue));
         #endif
 
-        if (NUMBERS[j]->checkDigitIncreaseConsistency) {
-            if (flowDigit) {
-                LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "Before checkDigitConsistency: value=" + std::to_string(NUMBERS[j]->Value));
-                NUMBERS[j]->Value = checkDigitConsistency(NUMBERS[j]->Value, NUMBERS[j]->DecimalShift, NUMBERS[j]->analog_roi != NULL, NUMBERS[j]->PreValue);
-                LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "After checkDigitConsistency: value=" + std::to_string(NUMBERS[j]->Value));
-            }
-            else {
-        #ifdef SERIAL_DEBUG
-                ESP_LOGD(TAG, "checkDigitIncreaseConsistency = true - no digit numbers defined!");
-        #endif
-                LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "checkDigitIncreaseConsistency = true - no digit numbers defined!");
-            }
-        }
-
-        #ifdef SERIAL_DEBUG
-            ESP_LOGD(TAG, "After checkDigitIncreaseConsistency: Value %f", NUMBERS[j]->Value);
-        #endif
-
         if (PreValueUse && NUMBERS[j]->PreValueOkay) {
-            if ((NUMBERS[j]->Nachkomma > 0) && (NUMBERS[j]->ChangeRateThreshold > 0)) {
-                double _difference1 = (NUMBERS[j]->PreValue - (NUMBERS[j]->ChangeRateThreshold / pow(10, NUMBERS[j]->Nachkomma)));
-                double _difference2 = (NUMBERS[j]->PreValue + (NUMBERS[j]->ChangeRateThreshold / pow(10, NUMBERS[j]->Nachkomma)));
+            double effMaxFlowRate = (NUMBERS[j]->MaxFlowRate > 0.0) ? NUMBERS[j]->MaxFlowRate : 0.05;
+            if (NUMBERS[j]->useMaxRateValue && (NUMBERS[j]->MaxRateType == AdaptiveChange) && (std::abs(NUMBERS[j]->MaxRateValue) > 0.0)) {
+                effMaxFlowRate = std::abs(static_cast<double>(NUMBERS[j]->MaxRateValue));
+            }
 
-                if ((NUMBERS[j]->Value >= _difference1) && (NUMBERS[j]->Value <= _difference2)) {
-                    NUMBERS[j]->Value = NUMBERS[j]->PreValue;
-                    NUMBERS[j]->ReturnValue = std::to_string(NUMBERS[j]->PreValue);
+            double lsb = (NUMBERS[j]->Nachkomma > 0) ? (1.0 / pow(10.0, NUMBERS[j]->Nachkomma)) : 1.0;
+            double deadbandTol = ((NUMBERS[j]->Nachkomma > 0) && (NUMBERS[j]->ChangeRateThreshold > 0))
+                ? (NUMBERS[j]->ChangeRateThreshold * lsb)
+                : 0.0;
+            double dtMin = (LastPreValueTimeDifference > 0.0) ? (LastPreValueTimeDifference / 60.0) : 0.0;
+            double stepFloor = std::max(5.0 * lsb, effMaxFlowRate);
+            double instantMax = stepFloor + effMaxFlowRate * std::min(dtMin, 15.0);
+
+            // Apply ChangeRateThreshold deadband BEFORE checkDigitConsistency so minor pointer
+            // jitter (e.g. .90 -> .89) is held immediately instead of triggering false digit carries.
+            if ((deadbandTol > 0.0) && (std::abs(NUMBERS[j]->Value - NUMBERS[j]->PreValue) <= deadbandTol + 1e-9)) {
+                NUMBERS[j]->Value = NUMBERS[j]->PreValue;
+                NUMBERS[j]->ReturnValue = std::to_string(NUMBERS[j]->PreValue);
+                ResetPendingCandidate(NUMBERS[j]);
+            }
+
+            double maxJumpCap = (NUMBERS[j]->MaxConfirmedJump > 0.0) ? NUMBERS[j]->MaxConfirmedJump : (60.0 * effMaxFlowRate);
+            double totalPossibleStep = std::min(stepFloor + effMaxFlowRate * dtMin, maxJumpCap);
+
+            if (NUMBERS[j]->checkDigitIncreaseConsistency && (NUMBERS[j]->Value != NUMBERS[j]->PreValue)) {
+                if (flowDigit) {
+                    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "Before checkDigitConsistency: value=" + std::to_string(NUMBERS[j]->Value));
+                    NUMBERS[j]->Value = checkDigitConsistency(
+                        NUMBERS[j]->Value,
+                        NUMBERS[j]->DecimalShift,
+                        NUMBERS[j]->analog_roi != NULL,
+                        NUMBERS[j]->PreValue,
+                        NUMBERS[j]->Nachkomma,
+                        totalPossibleStep,
+                        NUMBERS[j]->ChangeRateThreshold);
+                    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "After checkDigitConsistency: value=" + std::to_string(NUMBERS[j]->Value));
+                }
+                else {
+            #ifdef SERIAL_DEBUG
+                    ESP_LOGD(TAG, "checkDigitIncreaseConsistency = true - no digit numbers defined!");
+            #endif
+                    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "checkDigitIncreaseConsistency = true - no digit numbers defined!");
                 }
             }
 
-            if ((!NUMBERS[j]->AllowNegativeRates) && (NUMBERS[j]->Value < NUMBERS[j]->PreValue)) {
+            #ifdef SERIAL_DEBUG
+                ESP_LOGD(TAG, "After checkDigitIncreaseConsistency: Value %f", NUMBERS[j]->Value);
+            #endif
+
+            // Re-apply deadband in case checkDigitConsistency repaired higher digits onto a value within tolerance
+            if ((deadbandTol > 0.0) && (std::abs(NUMBERS[j]->Value - NUMBERS[j]->PreValue) <= deadbandTol + 1e-9)) {
+                NUMBERS[j]->Value = NUMBERS[j]->PreValue;
+                NUMBERS[j]->ReturnValue = std::to_string(NUMBERS[j]->PreValue);
+                ResetPendingCandidate(NUMBERS[j]);
+            }
+
+            if ((!NUMBERS[j]->AllowNegativeRates) && (NUMBERS[j]->Value < NUMBERS[j]->PreValue - 1e-9)) {
                 LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "handleAllowNegativeRate for device: " + NUMBERS[j]->name);
-					
-                if ((NUMBERS[j]->Value < NUMBERS[j]->PreValue)) {
-                    // more debug if extended resolution is on, see #2447
-                    if (NUMBERS[j]->isExtendedResolution) {
-                        LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "Neg: value=" + std::to_string(NUMBERS[j]->Value) 
-                                                    + ", preValue=" + std::to_string(NUMBERS[j]->PreValue) 
-                                                    + ", preToll=" + std::to_string(NUMBERS[j]->PreValue - (2 / pow(10, NUMBERS[j]->Nachkomma))));
-                    } 
 
-                    NUMBERS[j]->ErrorMessageText = NUMBERS[j]->ErrorMessageText + "Neg. Rate - Read: " + zwvalue + " - Raw: " + NUMBERS[j]->ReturnRawValue + " - Pre: " + RundeOutput(NUMBERS[j]->PreValue, NUMBERS[j]->Nachkomma) + " "; 
-                    NUMBERS[j]->Value = NUMBERS[j]->PreValue;
-                    NUMBERS[j]->ReturnValue = "";
-                    NUMBERS[j]->timeStampLastValue = imagetime;
+                // more debug if extended resolution is on, see #2447
+                if (NUMBERS[j]->isExtendedResolution) {
+                    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "Neg: value=" + std::to_string(NUMBERS[j]->Value) 
+                                                + ", preValue=" + std::to_string(NUMBERS[j]->PreValue) 
+                                                + ", preToll=" + std::to_string(NUMBERS[j]->PreValue - (2 / pow(10, NUMBERS[j]->Nachkomma))));
+                } 
 
-                    string _zw = NUMBERS[j]->name + ": Raw: " + NUMBERS[j]->ReturnRawValue + ", Value: " + NUMBERS[j]->ReturnValue + ", Status: " + NUMBERS[j]->ErrorMessageText;
-                    LogFile.WriteToFile(ESP_LOG_ERROR, TAG, _zw);
-                    WriteDataLog(j);
-                    continue;
-                }
+                ResetPendingCandidate(NUMBERS[j]);
+                NUMBERS[j]->ErrorMessageText = NUMBERS[j]->ErrorMessageText + "Neg. Rate - Read: " + zwvalue + " - Raw: " + NUMBERS[j]->ReturnRawValue + " - Pre: " + RundeOutput(NUMBERS[j]->PreValue, NUMBERS[j]->Nachkomma) + " "; 
+                NUMBERS[j]->Value = NUMBERS[j]->PreValue;
+                NUMBERS[j]->ReturnValue = "";
+                NUMBERS[j]->timeStampLastValue = imagetime;
+
+                string _zw = NUMBERS[j]->name + ": Raw: " + NUMBERS[j]->ReturnRawValue + ", Value: " + NUMBERS[j]->ReturnValue + ", Status: " + NUMBERS[j]->ErrorMessageText;
+                LogFile.WriteToFile(ESP_LOG_ERROR, TAG, _zw);
+                WriteDataLog(j);
+                continue;
             }
 
             #ifdef SERIAL_DEBUG
                 ESP_LOGD(TAG, "After AllowNegativeRates: Value %f", NUMBERS[j]->Value);
             #endif
 
-            // LastValueTimeDifference = LastValueTimeDifference / 60;       // in minutes
-            LastPreValueTimeDifference = LastPreValueTimeDifference / 60; // in minutes
-            NUMBERS[j]->FlowRateAct = (NUMBERS[j]->Value - NUMBERS[j]->PreValue) / LastPreValueTimeDifference;
-            NUMBERS[j]->ReturnRateValue =  to_string(NUMBERS[j]->FlowRateAct);
+            LastPreValueTimeDifference = LastPreValueTimeDifference / 60.0; // in minutes
+            if (dtMin >= (1.0 / 60.0)) {
+                NUMBERS[j]->FlowRateAct = (NUMBERS[j]->Value - NUMBERS[j]->PreValue) / dtMin;
+            }
+            else {
+                NUMBERS[j]->FlowRateAct = (NUMBERS[j]->Value - NUMBERS[j]->PreValue);
+            }
+            NUMBERS[j]->ReturnRateValue = to_string(NUMBERS[j]->FlowRateAct);
 
-            if ((NUMBERS[j]->useMaxRateValue) && (NUMBERS[j]->Value != NUMBERS[j]->PreValue)) {
+            if ((NUMBERS[j]->useMaxRateValue) && (NUMBERS[j]->MaxRateType != AdaptiveChange) && (NUMBERS[j]->Value != NUMBERS[j]->PreValue)) {
                 double _ratedifference;
 					
                 if (NUMBERS[j]->MaxRateType == RateChange) {
                     _ratedifference = NUMBERS[j]->FlowRateAct;
                 }
                 else {
-                    // TODO:
-                    // Since I don't know if this is desired, I'll comment it out first.
-                    // int roundDifference = (int)(round(LastPreValueTimeDifference / LastValueTimeDifference)); // calculate how many rounds have passed since NUMBERS[j]->timeLastPreValue was set
-                    // _ratedifference = ((NUMBERS[j]->Value - NUMBERS[j]->PreValue) / ((int)(round(LastPreValueTimeDifference / LastValueTimeDifference)))); // Difference per round, as a safeguard in case a reading error(Neg. Rate - Read: or Rate too high - Read:) occurs in the meantime
                     _ratedifference = (NUMBERS[j]->Value - NUMBERS[j]->PreValue);
                 }
 
-                if (abs(_ratedifference) > abs(NUMBERS[j]->MaxRateValue)) {
+                if (std::abs(_ratedifference) > std::abs(NUMBERS[j]->MaxRateValue)) {
                     NUMBERS[j]->ErrorMessageText = NUMBERS[j]->ErrorMessageText + "Rate too high - Read: " + RundeOutput(NUMBERS[j]->Value, NUMBERS[j]->Nachkomma) + " - Pre: " + RundeOutput(NUMBERS[j]->PreValue, NUMBERS[j]->Nachkomma) + " - Rate: " + RundeOutput(_ratedifference, NUMBERS[j]->Nachkomma);
                     NUMBERS[j]->Value = NUMBERS[j]->PreValue;
                     NUMBERS[j]->ReturnValue = "";
@@ -989,6 +1155,87 @@ bool ClassFlowPostProcessing::doFlow(string zwtime) {
                     LogFile.WriteToFile(ESP_LOG_ERROR, TAG, _zw);
                     WriteDataLog(j);
                     continue;
+                }
+            }
+
+            // Causal physical flow-envelope & multi-read confirmation check
+            bool runPlausibility = NUMBERS[j]->PlausibilityCheck || (NUMBERS[j]->useMaxRateValue && (NUMBERS[j]->MaxRateType == AdaptiveChange));
+            if (runPlausibility && (std::abs(NUMBERS[j]->Value - NUMBERS[j]->PreValue) > 1e-9)) {
+                double absDiff = std::abs(NUMBERS[j]->Value - NUMBERS[j]->PreValue);
+                if (absDiff <= instantMax + 1e-9) {
+                    ResetPendingCandidate(NUMBERS[j]);
+                }
+                else {
+                    int reqConfirm = std::max(1, NUMBERS[j]->ConfirmationsRequired);
+                    if (NUMBERS[j]->pendingConfirmCount > 0) {
+                        double candStepSec = difftime(imagetime, NUMBERS[j]->pendingLastTime);
+                        double candStepMin = (candStepSec > 0.0) ? (candStepSec / 60.0) : 0.0;
+                        double candStepMax = stepFloor + effMaxFlowRate * std::min(candStepMin, 15.0);
+                        double candDelta = NUMBERS[j]->Value - NUMBERS[j]->pendingLastValue;
+                        bool stepConsistent = (candStepMin <= 60.0);
+                        if (!NUMBERS[j]->AllowNegativeRates) {
+                            stepConsistent = stepConsistent && (candDelta >= -(deadbandTol + 1e-9)) && (candDelta <= candStepMax + 1e-9);
+                        }
+                        else {
+                            stepConsistent = stepConsistent && (std::abs(candDelta) <= candStepMax + 1e-9);
+                        }
+
+                        if (stepConsistent) {
+                            NUMBERS[j]->pendingConfirmCount++;
+                            NUMBERS[j]->pendingLastValue = NUMBERS[j]->Value;
+                            NUMBERS[j]->pendingLastTime = imagetime;
+                        }
+                        else {
+                            NUMBERS[j]->pendingConfirmCount = 1;
+                            NUMBERS[j]->pendingFirstValue = NUMBERS[j]->Value;
+                            NUMBERS[j]->pendingFirstTime = imagetime;
+                            NUMBERS[j]->pendingLastValue = NUMBERS[j]->Value;
+                            NUMBERS[j]->pendingLastTime = imagetime;
+                        }
+                    }
+                    else {
+                        NUMBERS[j]->pendingConfirmCount = 1;
+                        NUMBERS[j]->pendingFirstValue = NUMBERS[j]->Value;
+                        NUMBERS[j]->pendingFirstTime = imagetime;
+                        NUMBERS[j]->pendingLastValue = NUMBERS[j]->Value;
+                        NUMBERS[j]->pendingLastTime = imagetime;
+                    }
+
+                    double gapSec = (NUMBERS[j]->timeStampLastPreValue > 0)
+                        ? difftime(NUMBERS[j]->pendingFirstTime, NUMBERS[j]->timeStampLastPreValue)
+                        : 0.0;
+                    double gapMin = (gapSec > 0.0) ? (gapSec / 60.0) : 0.0;
+                    double maxJumpCap = (NUMBERS[j]->MaxConfirmedJump > 0.0) ? NUMBERS[j]->MaxConfirmedJump : (60.0 * effMaxFlowRate);
+                    double gapMax = std::min(stepFloor + effMaxFlowRate * gapMin, maxJumpCap);
+                    double initialJump = std::abs(NUMBERS[j]->pendingFirstValue - NUMBERS[j]->PreValue);
+
+                    if ((initialJump > gapMax + 1e-9) || (absDiff > maxJumpCap + 1e-9)) {
+                        NUMBERS[j]->ErrorMessageText = NUMBERS[j]->ErrorMessageText + "Rate too high - Read: " + RundeOutput(NUMBERS[j]->Value, NUMBERS[j]->Nachkomma) + " - Pre: " + RundeOutput(NUMBERS[j]->PreValue, NUMBERS[j]->Nachkomma) + " - MaxAllowed: " + RundeOutput(gapMax, NUMBERS[j]->Nachkomma);
+                        NUMBERS[j]->Value = NUMBERS[j]->PreValue;
+                        NUMBERS[j]->ReturnValue = "";
+                        NUMBERS[j]->ReturnRateValue = "";
+                        NUMBERS[j]->timeStampLastValue = imagetime;
+
+                        string _zw = NUMBERS[j]->name + ": Raw: " + NUMBERS[j]->ReturnRawValue + ", Value: " + NUMBERS[j]->ReturnValue + ", Status: " + NUMBERS[j]->ErrorMessageText;
+                        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, _zw);
+                        WriteDataLog(j);
+                        continue;
+                    }
+
+                    if (NUMBERS[j]->pendingConfirmCount < reqConfirm) {
+                        NUMBERS[j]->ErrorMessageText = NUMBERS[j]->ErrorMessageText + "Plausibility hold (" + std::to_string(NUMBERS[j]->pendingConfirmCount) + "/" + std::to_string(reqConfirm) + ") - Read: " + RundeOutput(NUMBERS[j]->Value, NUMBERS[j]->Nachkomma) + " - Pre: " + RundeOutput(NUMBERS[j]->PreValue, NUMBERS[j]->Nachkomma);
+                        NUMBERS[j]->Value = NUMBERS[j]->PreValue;
+                        NUMBERS[j]->ReturnValue = "";
+                        NUMBERS[j]->ReturnRateValue = "";
+                        NUMBERS[j]->timeStampLastValue = imagetime;
+
+                        string _zw = NUMBERS[j]->name + ": Raw: " + NUMBERS[j]->ReturnRawValue + ", Value: " + NUMBERS[j]->ReturnValue + ", Status: " + NUMBERS[j]->ErrorMessageText;
+                        LogFile.WriteToFile(ESP_LOG_INFO, TAG, _zw);
+                        WriteDataLog(j);
+                        continue;
+                    }
+
+                    ResetPendingCandidate(NUMBERS[j]);
                 }
             }
 
@@ -1135,61 +1382,144 @@ string ClassFlowPostProcessing::ErsetzteN(string input, double _prevalue) {
     return input;
 }
 
-double ClassFlowPostProcessing::checkDigitConsistency(double input, int _decilamshift, bool _isanalog, double _preValue) {
-    int aktdigit, olddigit;
-    int aktdigit_before, olddigit_before;
-    int pot, pot_max;
-    double zw;
-    bool no_nulldurchgang = false;
+static bool matchesHighDigitsWithGlitches(int64_t inHigh, int64_t targetHigh) {
+    if (inHigh == targetHigh) {
+        return true;
+    }
+    int nonLeadingDiffs = 0;
+    int64_t a = inHigh;
+    int64_t b = targetHigh;
+    while (a > 0 || b > 0) {
+        int da = static_cast<int>(a % 10);
+        int db = static_cast<int>(b % 10);
+        if (da != db) {
+            bool isLeadingZeroNineGlitch = (b == 0 && da == 9);
+            if (!isLeadingZeroNineGlitch) {
+                nonLeadingDiffs++;
+                if (nonLeadingDiffs > 1) {
+                    return false;
+                }
+            }
+        }
+        a /= 10;
+        b /= 10;
+    }
+    return true;
+}
 
-    pot = _decilamshift;
+double ClassFlowPostProcessing::checkDigitConsistency(double input, int _decilamshift, bool _isanalog, double _preValue, int _nachkomma, double _maxCarryStep, int _changeRateThreshold) {
+    if (input < 0.0 || _preValue < 0.0) {
+        return input;
+    }
 
-    // if there are no analogue values, the last one cannot be evaluated
+    int pot = _decilamshift;
+
+    // if there are no analogue values, the last digit cannot be evaluated by a sub-dial
     if (!_isanalog) {
         pot++;
     }
-	
+
     #ifdef SERIAL_DEBUG
         ESP_LOGD(TAG, "checkDigitConsistency: pot=%d, decimalshift=%d", pot, _decilamshift);
     #endif
     LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "checkDigitConsistency: pot=" + std::to_string(pot) + ", decimalshift=" + std::to_string(_decilamshift));
-	
-    pot_max = ((int) log10(input)) + 1;
-	
-    while (pot <= pot_max) {
-        zw = input / pow(10, pot-1);
-        aktdigit_before = ((int) zw) % 10;
-        zw = _preValue / pow(10, pot-1);
-        olddigit_before = ((int) zw) % 10;
 
-        zw = input / pow(10, pot);
-        aktdigit = ((int) zw) % 10;
-        zw = _preValue / pow(10, pot);
-        olddigit = ((int) zw) % 10;
+    int scaleDecimals = std::max(0, _nachkomma);
+    if (-pot + 1 > scaleDecimals) {
+        scaleDecimals = -pot + 1;
+    }
+    if (scaleDecimals > 9) {
+        scaleDecimals = 9;
+    }
 
-        no_nulldurchgang = (olddigit_before <= aktdigit_before);
+    int64_t scaleFactor = 1;
+    for (int i = 0; i < scaleDecimals; ++i) {
+        scaleFactor *= 10;
+    }
 
-        if (no_nulldurchgang) {
-            if (aktdigit != olddigit) {
-                input = input + ((double)(olddigit - aktdigit)) * pow(10, pot);     // New Digit is replaced by old Digit;
-            }
+    double modulusFloat = pow(10.0, pot) * static_cast<double>(scaleFactor);
+    if (modulusFloat < 2.0 || modulusFloat > 1e15) {
+        return input;
+    }
+    int64_t modulus = static_cast<int64_t>(std::llround(modulusFloat));
+    if (modulus <= 1) {
+        return input;
+    }
+
+    // If the elapsed time gap physically allows >= 35% of one full revolution of the checked digit,
+    // modulo arithmetic at that digit position is ambiguous (e.g. +1.12 m³ over a 45 min offline gap
+    // looks like +0.12 m³ mod 1 m³). Escalate the checked modulus by factors of 10 until unambiguous.
+    int64_t stepScaled = (_maxCarryStep > 0.0)
+        ? static_cast<int64_t>(std::llround(_maxCarryStep * static_cast<double>(scaleFactor)))
+        : 0;
+    while (stepScaled > 0 && stepScaled > static_cast<int64_t>(std::llround(0.35 * static_cast<double>(modulus)))) {
+        if (modulus > 10000000000000LL) {
+            return input;
         }
-        else {
-            // despite zero crossing, digit was not incremented --> add 1
-            if (aktdigit == olddigit) {
-                input = input + ((double)(1)) * pow(10, pot);   // add 1 at the point
-            }
-        }
-			
-        #ifdef SERIAL_DEBUG
-            ESP_LOGD(TAG, "checkDigitConsistency: input=%f", input);
-        #endif
-		LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "checkDigitConsistency: input=" + std::to_string(input));
-			
+        modulus *= 10;
         pot++;
     }
 
-    return input;
+    int64_t inScaled = static_cast<int64_t>(std::llround(input * static_cast<double>(scaleFactor)));
+    int64_t preScaled = static_cast<int64_t>(std::llround(_preValue * static_cast<double>(scaleFactor)));
+
+    int64_t preHigh = preScaled / modulus;
+    int64_t preRem = preScaled % modulus;
+    int64_t inRem = inScaled % modulus;
+
+    // Sub-dial wrap or advance must be strictly less than 35% of one full revolution of the checked digit
+    int64_t maxCarryScaled = static_cast<int64_t>(std::llround(0.35 * static_cast<double>(modulus)));
+    if (stepScaled > 0 && stepScaled < maxCarryScaled) {
+        maxCarryScaled = stepScaled;
+    }
+    int64_t minSubStep = std::min<int64_t>(modulus / 3, 2);
+    if (maxCarryScaled < minSubStep) {
+        maxCarryScaled = minSubStep;
+    }
+
+    int64_t tolScaled = 0;
+    if (_nachkomma > 0 && _changeRateThreshold > 0) {
+        int64_t lsbScale = 1;
+        for (int i = 0; i < scaleDecimals - _nachkomma; ++i) {
+            lsbScale *= 10;
+        }
+        tolScaled = static_cast<int64_t>(_changeRateThreshold) * lsbScale;
+    }
+
+    int64_t inHigh = inScaled / modulus;
+    int64_t correctedScaled = inScaled;
+    int64_t expectedHigh = -1;
+    if (inRem >= preRem && (inRem - preRem) <= maxCarryScaled) {
+        // Plausible forward sub-dial movement without zero crossing: higher digits cannot have changed
+        expectedHigh = preHigh;
+    }
+    else if (inRem < preRem && (preRem - inRem) <= tolScaled) {
+        // Minor sub-dial backward jitter within ChangeRateThreshold: no zero crossing occurred
+        expectedHigh = preHigh;
+    }
+    else if (inRem < preRem && (inRem + modulus - preRem) <= maxCarryScaled) {
+        // Genuine forward zero crossing across 9 -> 0 on the sub-dial: increment higher part by exactly 1
+        expectedHigh = preHigh + 1;
+    }
+
+    if (expectedHigh >= 0) {
+        bool repairable = matchesHighDigitsWithGlitches(inHigh, expectedHigh)
+                       || matchesHighDigitsWithGlitches(inHigh, preHigh)
+                       || (inHigh == preHigh + 1);
+        if (repairable) {
+            correctedScaled = expectedHigh * modulus + inRem;
+        }
+    }
+    // Otherwise: sub-dial difference is unplausible or higher digits disagree in too many positions.
+    // Do NOT fabricate higher-digit carries; leave input untouched so rate/negative checks reject it.
+
+    double result = static_cast<double>(correctedScaled) / static_cast<double>(scaleFactor);
+    #ifdef SERIAL_DEBUG
+        ESP_LOGD(TAG, "checkDigitConsistency: input=%f, result=%f", input, result);
+    #endif
+    LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "checkDigitConsistency: result=" + std::to_string(result));
+
+    return result;
 }
 
 string ClassFlowPostProcessing::getReadoutRate(int _number) {

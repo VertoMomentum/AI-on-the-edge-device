@@ -121,4 +121,9 @@ void setAllowNegatives(UnderTestPost* _underTestPost, bool _allowNegatives);
  */
 void setContinuousLastDigit(UnderTestPost* _underTestPost, bool _continuousLastDigit);
 
+/**
+ * @brief Activate PreValue with timestamp for plausibility and consistency tests
+ */
+void activatePreValue(UnderTestPost* _underTestPost, double _preValue, time_t _timestamp);
+
 #endif // TEST_FLOW_H

@@ -177,7 +177,11 @@ function ParseConfig() {
     ParamAddValue(param, catname, "PreValueAgeStartup");
     ParamAddValue(param, catname, "AllowNegativeRates", 1, true, "false");
     ParamAddValue(param, catname, "MaxRateValue", 1, true, "0.05");
-    ParamAddValue(param, catname, "MaxRateType", 1, true);
+    ParamAddValue(param, catname, "MaxRateType", 1, true, "AdaptiveChange");
+    ParamAddValue(param, catname, "PlausibilityCheck", 1, true, "true");
+    ParamAddValue(param, catname, "MaxFlowRate", 1, true, "0.05");
+    ParamAddValue(param, catname, "MaxConfirmedJump", 1, true, "3.0");
+    ParamAddValue(param, catname, "ConfirmationsRequired", 1, true, "3");
     ParamAddValue(param, catname, "ExtendedResolution", 1, true, "false");
     ParamAddValue(param, catname, "IgnoreLeadingNaN", 1, true, "false");
     // ParamAddValue(param, catname, "IgnoreAllNaN", 1, true, "false");
@@ -355,13 +359,18 @@ function ParseConfig() {
         param["System"]["RSSIThreshold"]["value1"] = "0";
     }
 
-    // Downward compatibility: Create ContinuousLastDigit for each number if not available.
-    // It has no enable checkbox, so a parameter missing in the config would stay locked in the UI.
+    // Downward compatibility: Create ContinuousLastDigit and PlausibilityCheck for each number if not available.
+    // Parameters without an enable checkbox would otherwise stay locked in existing configs.
     for (var _num in NUMBERS) {
         if (NUMBERS[_num]["PostProcessing"]["ContinuousLastDigit"]["found"] == false) {
             NUMBERS[_num]["PostProcessing"]["ContinuousLastDigit"]["found"] = true;
             NUMBERS[_num]["PostProcessing"]["ContinuousLastDigit"]["enabled"] = true;
             NUMBERS[_num]["PostProcessing"]["ContinuousLastDigit"]["value1"] = "false";
+        }
+        if (NUMBERS[_num]["PostProcessing"]["PlausibilityCheck"]["found"] == false) {
+            NUMBERS[_num]["PostProcessing"]["PlausibilityCheck"]["found"] = true;
+            NUMBERS[_num]["PostProcessing"]["PlausibilityCheck"]["enabled"] = true;
+            NUMBERS[_num]["PostProcessing"]["PlausibilityCheck"]["value1"] = "true";
         }
     }
 }

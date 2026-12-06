@@ -969,10 +969,61 @@
             <td>
                 <select id="PostProcessing_MaxRateType_value1">
                     <option value="AbsoluteChange" >AbsoluteChange</option>
-                    <option value="RateChange" selected>RateChange</option>
+                    <option value="RateChange">RateChange</option>
+                    <option value="AdaptiveChange" selected>AdaptiveChange</option>
                 </select>
             </td>
             <td>$TOOLTIP_PostProcessing_NUMBER.MaxRateType</td>
+        </tr>
+
+        <tr>
+            <td class="indent2">
+                <label><class id="PostProcessing_PlausibilityCheck_text" style="color:black;">Plausibility Anti-Spike Filter</class></label>
+            </td>
+            <td>
+                <select id="PostProcessing_PlausibilityCheck_value1">
+                    <option value="true" selected>enabled (true)</option>
+                    <option value="false">disabled (false)</option>
+                </select>
+            </td>
+            <td>$TOOLTIP_PostProcessing_NUMBER.PlausibilityCheck</td>
+        </tr>
+
+        <tr>
+            <td class="indent2">
+                <input type="checkbox" id="PostProcessing_MaxFlowRate_enabled" value="1"  onclick = 'InvertEnableItem("PostProcessing", "MaxFlowRate")' unchecked >
+                <label for=PostProcessing_MaxFlowRate_enabled><class id="PostProcessing_MaxFlowRate_text" style="color:black;">Maximum Plausible Flow Rate (per min)</class></label>
+            </td>
+            <td>
+                <input required type="number" id="PostProcessing_MaxFlowRate_value1" size="13" min="0.001" step="any" value="0.05"
+                    oninput="(!validity.rangeUnderflow||(value=0.001));">
+            </td>
+            <td>$TOOLTIP_PostProcessing_NUMBER.MaxFlowRate</td>
+        </tr>
+
+        <tr class="expert">
+            <td class="indent2">
+                <input type="checkbox" id="PostProcessing_MaxConfirmedJump_enabled" value="1"  onclick = 'InvertEnableItem("PostProcessing", "MaxConfirmedJump")' unchecked >
+                <label for=PostProcessing_MaxConfirmedJump_enabled><class id="PostProcessing_MaxConfirmedJump_text" style="color:black;">Maximum Post-Gap Confirmed Jump</class></label>
+            </td>
+            <td>
+                <input required type="number" id="PostProcessing_MaxConfirmedJump_value1" size="13" min="0.01" step="any" value="3.0"
+                    oninput="(!validity.rangeUnderflow||(value=0.01));">
+            </td>
+            <td>$TOOLTIP_PostProcessing_NUMBER.MaxConfirmedJump</td>
+        </tr>
+
+        <tr class="expert">
+            <td class="indent2">
+                <input type="checkbox" id="PostProcessing_ConfirmationsRequired_enabled" value="1"  onclick = 'InvertEnableItem("PostProcessing", "ConfirmationsRequired")' unchecked >
+                <label for=PostProcessing_ConfirmationsRequired_enabled><class id="PostProcessing_ConfirmationsRequired_text" style="color:black;">Confirmations Required (Post-Gap)</class></label>
+            </td>
+            <td>
+                <input required type="number" id="PostProcessing_ConfirmationsRequired_value1" step="1" min="1" max="20" value="3"
+                    oninput="(!validity.rangeUnderflow||(value=1)) && (!validity.rangeOverflow||(value=20)) &&
+                        (!validity.stepMismatch||(value=parseInt(this.value)));">
+            </td>
+            <td>$TOOLTIP_PostProcessing_NUMBER.ConfirmationsRequired</td>
         </tr>
 
         <tr>
@@ -2266,6 +2317,10 @@ function UpdateInputIndividual(sel) {
         ReadParameter(param, "PostProcessing", "ChangeRateThreshold", true, NUNBERSAkt);
         ReadParameter(param, "PostProcessing", "MaxRateValue", true, NUNBERSAkt);
         ReadParameter(param, "PostProcessing", "MaxRateType", true, NUNBERSAkt);
+        ReadParameter(param, "PostProcessing", "PlausibilityCheck", false, NUNBERSAkt);
+        ReadParameter(param, "PostProcessing", "MaxFlowRate", true, NUNBERSAkt);
+        ReadParameter(param, "PostProcessing", "MaxConfirmedJump", true, NUNBERSAkt);
+        ReadParameter(param, "PostProcessing", "ConfirmationsRequired", true, NUNBERSAkt);
         ReadParameter(param, "PostProcessing", "ExtendedResolution", false, NUNBERSAkt);
         ReadParameter(param, "PostProcessing", "IgnoreLeadingNaN", false, NUNBERSAkt);
         // ReadParameter(param, "PostProcessing", "IgnoreAllNaN", false, NUNBERSAkt);
@@ -2287,6 +2342,10 @@ function UpdateInputIndividual(sel) {
     WriteParameter(param, category, "PostProcessing", "ChangeRateThreshold", true, NUNBERSAkt);
     WriteParameter(param, category, "PostProcessing", "MaxRateValue", true, NUNBERSAkt);
     WriteParameter(param, category, "PostProcessing", "MaxRateType", true, NUNBERSAkt);
+    WriteParameter(param, category, "PostProcessing", "PlausibilityCheck", false, NUNBERSAkt);
+    WriteParameter(param, category, "PostProcessing", "MaxFlowRate", true, NUNBERSAkt);
+    WriteParameter(param, category, "PostProcessing", "MaxConfirmedJump", true, NUNBERSAkt);
+    WriteParameter(param, category, "PostProcessing", "ConfirmationsRequired", true, NUNBERSAkt);
     WriteParameter(param, category, "PostProcessing", "ExtendedResolution", false, NUNBERSAkt);
     WriteParameter(param, category, "PostProcessing", "IgnoreLeadingNaN", false, NUNBERSAkt);
     // WriteParameter(param, category, "PostProcessing", "IgnoreAllNaN", false, NUNBERSAkt);

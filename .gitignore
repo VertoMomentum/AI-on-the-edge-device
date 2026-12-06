@@ -25,3 +25,7 @@ code/edgeAI.code-workspace
 .DS_Store
 tools/parameter-tooltip-generator/html
 tools/parameter-tooltip-generator/AI-on-the-edge-device-docs
+.agents/plugins/homeassistant/mcp_config.json
+.agents/plugins/homeassistant/plugin.json
+AGENTS.md
+code/managed_components/
