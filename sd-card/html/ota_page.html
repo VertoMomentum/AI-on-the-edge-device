@@ -7,20 +7,149 @@
     <style>
         h1 {font-size: 2em;}
         h2 {font-size: 1.5em; margin-block-start: 0.0em; margin-block-end: 0.2em;}
-        h3 {font-size: 1.2em;}
+        h3 {font-size: 1.2em; margin-top: 0.4em; margin-bottom: 0.4em;}
         p {font-size: 1em;}
-        
+
+        .ota-card {
+            max-width: 680px;
+            border: 1px solid #d0d0d0;
+            border-radius: 6px;
+            padding: 14px 16px;
+            margin-bottom: 16px;
+            background-color: #fafafa;
+        }
+
+        .ota-row {
+            margin-bottom: 10px;
+        }
+
+        .ota-row label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 4px;
+            font-size: 14px;
+        }
+
+        .ota-checkbox-row {
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+
+        .ota-checkbox-row label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-weight: normal;
+            cursor: pointer;
+        }
+
+        input[type=text] {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 6px 8px;
+            font-size: 14px;
+            border: 1px solid #bdbdbd;
+            border-radius: 4px;
+        }
+
         input[type=file] {
-            width: 660px;
+            width: 640px;
+            max-width: 100%;
             padding: 5px 0px;
             display: inline-block;
-            font-size: 16px; 
-        }    
-        
-        .button {
-            padding: 5px 10px;
-            width: 205px;
             font-size: 16px;
+        }
+
+        .button {
+            padding: 6px 12px;
+            min-width: 160px;
+            font-size: 15px;
+            cursor: pointer;
+            margin-right: 8px;
+            margin-top: 4px;
+        }
+
+        .button-primary {
+            background-color: #1976d2;
+            color: #ffffff;
+            border: 1px solid #125aa0;
+            border-radius: 4px;
+        }
+
+        .button-primary:disabled {
+            background-color: #90caf9;
+            border-color: #90caf9;
+            cursor: not-allowed;
+        }
+
+        .status-box {
+            margin-top: 12px;
+            margin-bottom: 12px;
+            padding: 10px 12px;
+            border-radius: 4px;
+            border-left: 4px solid #9e9e9e;
+            background-color: #f1f1f1;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .status-box.status-update {
+            border-left-color: #1976d2;
+            background-color: #e3f2fd;
+        }
+
+        .status-box.status-uptodate {
+            border-left-color: #2e7d32;
+            background-color: #e8f5e9;
+        }
+
+        .status-box.status-warning {
+            border-left-color: #ed6c02;
+            background-color: #fff3e0;
+        }
+
+        .status-box.status-error {
+            border-left-color: #d32f2f;
+            background-color: #ffebee;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+
+        .badge-update {
+            background-color: #1976d2;
+            color: #ffffff;
+        }
+
+        .badge-uptodate {
+            background-color: #2e7d32;
+            color: #ffffff;
+        }
+
+        .badge-prerelease {
+            background-color: #ed6c02;
+            color: #ffffff;
+        }
+
+        .badge-dev {
+            background-color: #6a1b9a;
+            color: #ffffff;
+        }
+
+        .mono {
+            font-family: monospace;
+        }
+
+        .muted {
+            color: #555555;
+            font-size: 13px;
         }
     </style>
 
@@ -33,42 +162,771 @@
 
 <body style="font-family: arial; padding: 0px 10px;">
     <h2>OTA Update</h2>
-    <p>Check the <a href="https://github.com/jomjol/AI-on-the-edge-device/releases" target=_blank>Release Page</a> to see if there is an update available. </p>
-    <p>You can also automatically get notified about a release, see <a href="https://jomjol.github.io/AI-on-the-edge-device-docs/New-Releases-Notification" target=_blank>Release Notifications</a>.</p>
+    <p>
+        Current firmware: <strong id="current_fw_version">Loading...</strong><br>
+        Release page: <a id="release_page_link" href="https://github.com/VertoMomentum/AI-on-the-edge-device/releases" target="_blank" rel="noopener noreferrer">https://github.com/VertoMomentum/AI-on-the-edge-device/releases</a>
+    </p>
 
-    <h3>Update</h3>
-    On the <a href="https://github.com/jomjol/AI-on-the-edge-device/releases" target=_blank>Release Page</a>, pick the <i><span style="font-family:monospace">AI-on-the-edge-device__update__*.zip</span></i> file!</p>
-    <p>Alternatively the following file types are supported:</p>
-    <ul>
-        <li><span style="font-family:monospace">*.zip</span> &rarr; Gets unpacked on the SD-Card (most top folder)</li>
-        <li><span style="font-family:monospace">*.bin</span> &rarr; gets installed onto the ESP32s program flash</li>
-        <li><span style="font-family:monospace">*.tfl/tflite</span> &rarr; Gets copied to your <i>SD-Card/config</i></li>
-    </ul>
+    <div class="ota-card">
+        <h3>GitHub Release Check &amp; One-Click Pull-OTA</h3>
 
-    <p><b>Do not reload this page or switch to another page while the update is in progress!</b><br></p>
+        <div class="ota-row">
+            <label for="gh_repo">GitHub Repository (<span class="mono">owner/repo</span>):</label>
+            <input type="text" id="gh_repo" value="VertoMomentum/AI-on-the-edge-device" placeholder="owner/repo">
+        </div>
 
-    <form id="upload_form" enctype="multipart/form-data" method="post">
-        <input type="file" accept=".bin,.zip,.tfl,.tflite" name="file_selector" id="file_selector" onchange="validate_file()"><br><br>
+        <div class="ota-checkbox-row">
+            <label>
+                <input type="checkbox" id="gh_prereleases">
+                Include prereleases
+            </label>
+        </div>
 
-        <button class="button" id="start_OTA_button" type="button" onclick="start_OTA()" disabled>Upload And Install</button>
-        <br><br>
-        <progress id="progressBar" value="0" max="100" style="width:600px;"></progress>
+        <div class="ota-checkbox-row">
+            <label>
+                <input type="checkbox" id="gh_autocheck" checked>
+                Automatically check for updates on page load
+            </label>
+        </div>
+
+        <div class="ota-row">
+            <button class="button" id="save_settings_button" type="button" onclick="saveOtaSettings()">Save Settings</button>
+            <button class="button" id="check_updates_button" type="button" onclick="checkGitHubRelease()">Check for Updates</button>
+        </div>
+
+        <div id="release_status_box" class="status-box">
+            Not checked yet. Click <b>Check for Updates</b> to query GitHub Releases.
+        </div>
+
+        <div class="ota-row" style="margin-top: 12px;">
+            <label for="pull_ota_url">Selected Update URL (direct Pull-OTA to ESP32):</label>
+            <input type="text" id="pull_ota_url" placeholder="https://github.com/.../AI-on-the-edge-device__update__*.zip">
+            <div style="margin-top: 6px;">
+                <button class="button" id="start_pull_ota_button" type="button" onclick="startPullOtaFromUrl()">Download &amp; Install URL</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="ota-card">
+        <h3>Update Progress</h3>
+        <p><b>Do not reload this page or switch to another page while the update is in progress!</b></p>
+        <progress id="progressBar" value="0" max="100" style="width:600px; max-width:100%;"></progress>
         <h3><span id="status">Status: Idle</span></h3>
         <p id="loaded_n_total"></p>
-    </form>
-    
+    </div>
 
+    <div class="ota-card">
+        <h3>Manual File Upload OTA</h3>
+        <p>On the <a id="manual_release_page_link" href="https://github.com/VertoMomentum/AI-on-the-edge-device/releases" target="_blank" rel="noopener noreferrer">Release Page</a>, pick the <i><span class="mono">AI-on-the-edge-device__update__*.zip</span></i> file!</p>
+        <p>Alternatively the following file types are supported:</p>
+        <ul>
+            <li><span class="mono">*.zip</span> &rarr; Gets unpacked on the SD-Card (most top folder)</li>
+            <li><span class="mono">*.bin</span> &rarr; gets installed onto the ESP32s program flash</li>
+            <li><span class="mono">*.tfl/tflite</span> &rarr; Gets copied to your <i>SD-Card/config</i></li>
+        </ul>
+
+        <form id="upload_form" enctype="multipart/form-data" method="post">
+            <input type="file" accept=".bin,.zip,.tfl,.tflite" name="file_selector" id="file_selector" onchange="validate_file()"><br><br>
+            <button class="button" id="start_OTA_button" type="button" onclick="start_OTA()" disabled>Upload And Install</button>
+        </form>
+    </div>
 
     <script language="JavaScript">
         var domainname = getDomainname();
-        
+
         var action_runtime = 0;
-        
+        var updateTimer = null;
+        var pullPollTimer = null;
+        var pullOtaActive = false;
+        var pullPollFailures = 0;
+        var lastPullProgress = 0;
+        var lastPullDownloaded = 0;
+
+        var currentFwVersionText = "";
+        var currentGitTag = "";
+        var latestMatchedRelease = null;
+        var latestMatchedAsset = null;
+
         /* Max size of an individual file. Make sure this
-        * value is same as that set in server_file.c */
+         * value is same as that set in server_file.c */
         var MAX_FILE_SIZE = 8000*1024;
         var MAX_FILE_SIZE_STR = "8MB";
-        
+        var DEFAULT_GITHUB_REPO = "VertoMomentum/AI-on-the-edge-device";
+
+        function _(el) {
+            return document.getElementById(el);
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) {
+                return "";
+            }
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function formatBytesMB(bytes) {
+            return (bytes / 1024 / 1024).toFixed(2) + " MB";
+        }
+
+        function isValidRepoFormat(repo) {
+            if (!repo || repo.length > 128) {
+                return false;
+            }
+            if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)) {
+                return false;
+            }
+            var parts = repo.split("/");
+            if (parts[0] === "." || parts[0] === ".." || parts[1] === "." || parts[1] === "..") {
+                return false;
+            }
+            return true;
+        }
+
+        function updateReleasePageLinks(repo) {
+            var targetRepo = isValidRepoFormat(repo) ? repo : DEFAULT_GITHUB_REPO;
+            var url = "https://github.com/" + targetRepo + "/releases";
+            var link1 = _("release_page_link");
+            var link2 = _("manual_release_page_link");
+            if (link1) {
+                link1.href = url;
+                link1.textContent = url;
+            }
+            if (link2) {
+                link2.href = url;
+            }
+        }
+
+        function setOtaControlsDisabled(disabled) {
+            var ids = [
+                "gh_repo",
+                "gh_prereleases",
+                "gh_autocheck",
+                "save_settings_button",
+                "check_updates_button",
+                "pull_ota_url",
+                "start_pull_ota_button",
+                "file_selector"
+            ];
+            for (var i = 0; i < ids.length; i++) {
+                var el = _(ids[i]);
+                if (el) {
+                    el.disabled = disabled;
+                }
+            }
+            var installBtn = _("install_release_button");
+            if (installBtn) {
+                installBtn.disabled = disabled;
+            }
+            var manualBtn = _("start_OTA_button");
+            if (manualBtn) {
+                if (disabled) {
+                    manualBtn.disabled = true;
+                } else {
+                    var fileInput = _("file_selector");
+                    if (fileInput && fileInput.files && fileInput.files.length > 0) {
+                        validate_file();
+                    }
+                }
+            }
+        }
+
+        /* Parse semantic version tags like v1.2.3, 1.2.3-rc1, v1.2.3-rc.2 */
+        function parseSemver(versionStr) {
+            if (!versionStr) {
+                return null;
+            }
+            var s = String(versionStr).trim();
+            if (s.charAt(0) === "v" || s.charAt(0) === "V") {
+                s = s.substring(1);
+            }
+            var m = /^(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/.exec(s);
+            if (!m) {
+                return null;
+            }
+            return {
+                major: parseInt(m[1], 10),
+                minor: parseInt(m[2], 10),
+                patch: m[3] !== undefined ? parseInt(m[3], 10) : 0,
+                prerelease: m[4] ? m[4].split(".") : []
+            };
+        }
+
+        function splitAlphaNumChunks(str) {
+            var chunks = [];
+            var re = /(\d+|[^\d]+)/g;
+            var match;
+            while ((match = re.exec(str)) !== null) {
+                if (/^\d+$/.test(match[1])) {
+                    chunks.push({ isNum: true, val: parseInt(match[1], 10) });
+                } else {
+                    chunks.push({ isNum: false, val: match[1].toLowerCase() });
+                }
+            }
+            return chunks;
+        }
+
+        function comparePrereleaseIdent(a, b) {
+            var aChunks = splitAlphaNumChunks(a);
+            var bChunks = splitAlphaNumChunks(b);
+            var len = Math.min(aChunks.length, bChunks.length);
+            for (var i = 0; i < len; i++) {
+                var ca = aChunks[i];
+                var cb = bChunks[i];
+                if (ca.isNum && cb.isNum) {
+                    if (ca.val !== cb.val) {
+                        return ca.val > cb.val ? 1 : -1;
+                    }
+                } else if (ca.isNum !== cb.isNum) {
+                    return ca.isNum ? -1 : 1;
+                } else {
+                    if (ca.val !== cb.val) {
+                        return ca.val > cb.val ? 1 : -1;
+                    }
+                }
+            }
+            if (aChunks.length !== bChunks.length) {
+                return aChunks.length > bChunks.length ? 1 : -1;
+            }
+            return 0;
+        }
+
+        /* Returns 1 if a > b, -1 if a < b, 0 if equal, null if uncomparable */
+        function compareVersionTags(tagA, tagB) {
+            var a = parseSemver(tagA);
+            var b = parseSemver(tagB);
+            if (a && b) {
+                if (a.major !== b.major) return a.major > b.major ? 1 : -1;
+                if (a.minor !== b.minor) return a.minor > b.minor ? 1 : -1;
+                if (a.patch !== b.patch) return a.patch > b.patch ? 1 : -1;
+
+                var aHasPre = a.prerelease.length > 0;
+                var bHasPre = b.prerelease.length > 0;
+                if (!aHasPre && !bHasPre) return 0;
+                if (!aHasPre && bHasPre) return 1;  // Stable > prerelease
+                if (aHasPre && !bHasPre) return -1; // Prerelease < stable
+
+                var len = Math.min(a.prerelease.length, b.prerelease.length);
+                for (var i = 0; i < len; i++) {
+                    var cmp = comparePrereleaseIdent(a.prerelease[i], b.prerelease[i]);
+                    if (cmp !== 0) return cmp;
+                }
+                if (a.prerelease.length !== b.prerelease.length) {
+                    return a.prerelease.length > b.prerelease.length ? 1 : -1;
+                }
+                return 0;
+            }
+
+            var normA = String(tagA || "").trim().replace(/^v/i, "").toLowerCase();
+            var normB = String(tagB || "").trim().replace(/^v/i, "").toLowerCase();
+            if (normA && normB && normA === normB) {
+                return 0;
+            }
+            return null;
+        }
+
+        function extractInstalledTag(gitTag, fwVersion) {
+            var cleanTag = String(gitTag || "").trim();
+            if (cleanTag && cleanTag !== "N/A" && cleanTag !== "unknown") {
+                return cleanTag;
+            }
+            var m = /Release:\s*([^\s(]+)/i.exec(String(fwVersion || ""));
+            if (m && m[1]) {
+                return m[1].trim();
+            }
+            return "";
+        }
+
+        function loadCurrentFirmwareInfo() {
+            var pFw = fetch(domainname + "/info?type=FirmwareVersion", { cache: "no-store" })
+                .then(function(r) { return r.ok ? r.text() : ""; })
+                .catch(function() { return ""; });
+
+            var pTag = fetch(domainname + "/info?type=GitTag", { cache: "no-store" })
+                .then(function(r) { return r.ok ? r.text() : ""; })
+                .catch(function() { return ""; });
+
+            return Promise.all([pFw, pTag]).then(function(results) {
+                currentFwVersionText = (results[0] || "").trim();
+                currentGitTag = extractInstalledTag(results[1], currentFwVersionText);
+                _("current_fw_version").textContent = currentFwVersionText || currentGitTag || "Unknown";
+            });
+        }
+
+        function loadOtaSettings() {
+            return fetch(domainname + "/ota?task=settings", { cache: "no-store" })
+                .then(function(resp) {
+                    if (!resp.ok) {
+                        throw new Error("HTTP " + resp.status);
+                    }
+                    return resp.json();
+                })
+                .then(function(data) {
+                    var repo = (data && data.repo) ? data.repo : DEFAULT_GITHUB_REPO;
+                    var includePre = !!(data && data.includePrereleases);
+                    var autoCheck = (data && typeof data.autoCheck === "boolean") ? data.autoCheck : true;
+
+                    _("gh_repo").value = repo;
+                    _("gh_prereleases").checked = includePre;
+                    _("gh_autocheck").checked = autoCheck;
+                    updateReleasePageLinks(repo);
+
+                    return {
+                        repo: repo,
+                        includePrereleases: includePre,
+                        autoCheck: autoCheck
+                    };
+                })
+                .catch(function(err) {
+                    console.warn("Could not load OTA settings from device, using defaults:", err);
+                    updateReleasePageLinks(_("gh_repo").value);
+                    return {
+                        repo: _("gh_repo").value.trim() || DEFAULT_GITHUB_REPO,
+                        includePrereleases: _("gh_prereleases").checked,
+                        autoCheck: _("gh_autocheck").checked
+                    };
+                });
+        }
+
+        function saveOtaSettings() {
+            var repo = _("gh_repo").value.trim();
+            var includePre = _("gh_prereleases").checked;
+            var autoCheck = _("gh_autocheck").checked;
+
+            if (!isValidRepoFormat(repo)) {
+                firework.launch("Invalid GitHub repository format. Expected owner/repo (e.g. VertoMomentum/AI-on-the-edge-device).", "danger", 10000);
+                return;
+            }
+
+            _("save_settings_button").disabled = true;
+
+            fetch(domainname + "/ota?task=settings", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    repo: repo,
+                    includePrereleases: includePre,
+                    autoCheck: autoCheck
+                })
+            })
+            .then(function(resp) {
+                return resp.json().then(function(body) {
+                    return { ok: resp.ok, body: body };
+                }).catch(function() {
+                    return { ok: resp.ok, body: {} };
+                });
+            })
+            .then(function(result) {
+                _("save_settings_button").disabled = pullOtaActive;
+                if (!result.ok) {
+                    var msg = (result.body && result.body.error) ? result.body.error : "Failed to save OTA settings.";
+                    firework.launch(msg, "danger", 15000);
+                    return;
+                }
+                updateReleasePageLinks(repo);
+                firework.launch("GitHub OTA settings saved.", "success", 5000);
+            })
+            .catch(function(err) {
+                _("save_settings_button").disabled = pullOtaActive;
+                firework.launch("Failed to save OTA settings: " + err.message, "danger", 15000);
+            });
+        }
+
+        function findUpdateAsset(assets) {
+            if (!Array.isArray(assets)) {
+                return null;
+            }
+            var i, asset;
+            // Preferred: AI-on-the-edge-device__update__*.zip
+            for (i = 0; i < assets.length; i++) {
+                asset = assets[i];
+                if (asset && asset.name && asset.browser_download_url &&
+                    /^AI-on-the-edge-device__update__.*\.zip$/i.test(asset.name)) {
+                    return asset;
+                }
+            }
+            // Fallback: *.bin
+            for (i = 0; i < assets.length; i++) {
+                asset = assets[i];
+                if (asset && asset.name && asset.browser_download_url &&
+                    /\.bin$/i.test(asset.name)) {
+                    return asset;
+                }
+            }
+            return null;
+        }
+
+        function setReleaseStatusBox(cssClass, htmlContent) {
+            var box = _("release_status_box");
+            box.className = "status-box" + (cssClass ? (" " + cssClass) : "");
+            box.innerHTML = htmlContent;
+        }
+
+        function renderReleaseResult(release, asset) {
+            latestMatchedRelease = release;
+            latestMatchedAsset = asset;
+
+            var tag = release.tag_name || "";
+            var name = release.name || tag || "Unnamed Release";
+            var isPre = !!release.prerelease;
+            var releaseUrl = (release.html_url && /^https:\/\//i.test(release.html_url)) ? release.html_url : "";
+            var assetSizeStr = (typeof asset.size === "number" && asset.size > 0) ? (" (" + formatBytesMB(asset.size) + ")") : "";
+
+            _("pull_ota_url").value = asset.browser_download_url;
+
+            var statusClass = "status-update";
+            var statusBadge = "";
+            var statusSummary = "";
+
+            if (!currentGitTag) {
+                statusClass = "status-warning";
+                statusBadge = '<span class="badge badge-dev">Dev Build</span>';
+                statusSummary = "A development firmware build is currently installed. Release <b>" + escapeHtml(tag) + "</b> is available to install.";
+            } else {
+                var cmp = compareVersionTags(tag, currentGitTag);
+                if (cmp === 1) {
+                    statusClass = "status-update";
+                    statusBadge = '<span class="badge badge-update">Update Available</span>';
+                    statusSummary = "A newer release is available: <b>" + escapeHtml(currentGitTag) + "</b> &rarr; <b>" + escapeHtml(tag) + "</b>.";
+                } else if (cmp === 0) {
+                    statusClass = "status-uptodate";
+                    statusBadge = '<span class="badge badge-uptodate">Up to Date</span>';
+                    statusSummary = "Device is already up to date (installed: <b>" + escapeHtml(currentGitTag) + "</b>).";
+                } else if (cmp === -1) {
+                    statusClass = "status-uptodate";
+                    statusBadge = '<span class="badge badge-uptodate">Up to Date</span>';
+                    statusSummary = "Installed version (<b>" + escapeHtml(currentGitTag) + "</b>) is newer than the latest matching release (<b>" + escapeHtml(tag) + "</b>).";
+                } else {
+                    statusClass = "status-update";
+                    statusBadge = '<span class="badge badge-update">Release Found</span>';
+                    statusSummary = "Installed: <b>" + escapeHtml(currentGitTag) + "</b>, Latest matching release: <b>" + escapeHtml(tag) + "</b>.";
+                }
+            }
+
+            var preBadge = isPre ? '<span class="badge badge-prerelease">Prerelease</span>' : "";
+            var releaseTitleHtml = releaseUrl
+                ? ('<a href="' + escapeHtml(releaseUrl) + '" target="_blank" rel="noopener noreferrer"><b>' + escapeHtml(name) + '</b></a>')
+                : ('<b>' + escapeHtml(name) + '</b>');
+
+            var buttonClass = (statusClass === "status-update" || statusClass === "status-warning") ? "button button-primary" : "button";
+            var disabledAttr = pullOtaActive ? " disabled" : "";
+
+            var html =
+                '<div>' + statusBadge + preBadge + releaseTitleHtml + ' <span class="mono">(' + escapeHtml(tag) + ')</span></div>' +
+                '<div style="margin-top:4px;">' + statusSummary + '</div>' +
+                '<div class="muted" style="margin-top:4px;">Asset: <span class="mono">' + escapeHtml(asset.name) + '</span>' + escapeHtml(assetSizeStr) + '</div>' +
+                '<div style="margin-top:8px;">' +
+                    '<button class="' + buttonClass + '" id="install_release_button" type="button" onclick="installFoundRelease()"' + disabledAttr + '>Download &amp; Install ' + escapeHtml(tag) + '</button>' +
+                '</div>';
+
+            setReleaseStatusBox(statusClass, html);
+        }
+
+        function checkGitHubRelease() {
+            var repo = _("gh_repo").value.trim();
+            var includePre = _("gh_prereleases").checked;
+
+            if (!isValidRepoFormat(repo)) {
+                setReleaseStatusBox("status-error", "Invalid repository format. Please enter <span class=\"mono\">owner/repo</span>.");
+                firework.launch("Invalid GitHub repository format.", "danger", 10000);
+                return;
+            }
+
+            updateReleasePageLinks(repo);
+            latestMatchedRelease = null;
+            latestMatchedAsset = null;
+
+            _("check_updates_button").disabled = true;
+            setReleaseStatusBox("", "Checking GitHub Releases for <b>" + escapeHtml(repo) + "</b>...");
+
+            var apiUrl = "https://api.github.com/repos/" + repo + "/releases?per_page=10";
+
+            fetch(apiUrl, {
+                headers: { "Accept": "application/vnd.github.v3+json" }
+            })
+            .then(function(resp) {
+                if (!resp.ok) {
+                    if (resp.status === 404) {
+                        throw new Error("Repository not found or has no public releases (HTTP 404).");
+                    }
+                    if (resp.status === 403) {
+                        throw new Error("GitHub API rate limit exceeded or access denied (HTTP 403).");
+                    }
+                    throw new Error("GitHub API returned HTTP " + resp.status + ".");
+                }
+                return resp.json();
+            })
+            .then(function(releases) {
+                _("check_updates_button").disabled = pullOtaActive;
+
+                if (!Array.isArray(releases) || releases.length === 0) {
+                    setReleaseStatusBox("status-warning", "No releases found in <b>" + escapeHtml(repo) + "</b>.");
+                    return;
+                }
+
+                var matchedRelease = null;
+                var matchedAsset = null;
+
+                for (var i = 0; i < releases.length; i++) {
+                    var rel = releases[i];
+                    if (!rel || rel.draft) {
+                        continue;
+                    }
+                    if (rel.prerelease && !includePre) {
+                        continue;
+                    }
+                    var asset = findUpdateAsset(rel.assets);
+                    if (asset) {
+                        matchedRelease = rel;
+                        matchedAsset = asset;
+                        break;
+                    }
+                }
+
+                if (!matchedRelease || !matchedAsset) {
+                    var hint = includePre
+                        ? "No non-draft release containing an update package (<span class=\"mono\">AI-on-the-edge-device__update__*.zip</span> or <span class=\"mono\">*.bin</span>) was found."
+                        : "No stable release containing an update package (<span class=\"mono\">AI-on-the-edge-device__update__*.zip</span> or <span class=\"mono\">*.bin</span>) was found. Enable <b>Include prereleases</b> to check prerelease builds.";
+                    setReleaseStatusBox("status-warning", hint);
+                    return;
+                }
+
+                renderReleaseResult(matchedRelease, matchedAsset);
+            })
+            .catch(function(err) {
+                _("check_updates_button").disabled = pullOtaActive;
+                setReleaseStatusBox("status-error", "Update check failed: " + escapeHtml(err.message));
+            });
+        }
+
+        function installFoundRelease() {
+            if (!latestMatchedAsset || !latestMatchedAsset.browser_download_url) {
+                firework.launch("No release package selected.", "danger", 10000);
+                return;
+            }
+            startPullOta(
+                latestMatchedAsset.browser_download_url,
+                latestMatchedAsset.name || "",
+                (typeof latestMatchedAsset.size === "number" && latestMatchedAsset.size > 0) ? latestMatchedAsset.size : 0
+            );
+        }
+
+        function startPullOtaFromUrl() {
+            var url = _("pull_ota_url").value.trim();
+            if (!url) {
+                firework.launch("Please enter or select an update URL.", "danger", 10000);
+                return;
+            }
+            if (!/^https?:\/\/\S+$/i.test(url)) {
+                firework.launch("Update URL must start with https:// or http://.", "danger", 10000);
+                return;
+            }
+
+            var filename = "";
+            var expectedSize = 0;
+            if (latestMatchedAsset && latestMatchedAsset.browser_download_url === url) {
+                filename = latestMatchedAsset.name || "";
+                expectedSize = (typeof latestMatchedAsset.size === "number" && latestMatchedAsset.size > 0) ? latestMatchedAsset.size : 0;
+            }
+
+            startPullOta(url, filename, expectedSize);
+        }
+
+        function startPullOta(url, filename, expectedSize) {
+            if (pullOtaActive) {
+                firework.launch("An OTA update is already in progress.", "warning", 10000);
+                return;
+            }
+
+            pullOtaActive = true;
+            pullPollFailures = 0;
+            lastPullProgress = 0;
+            lastPullDownloaded = 0;
+            setOtaControlsDisabled(true);
+
+            _("progressBar").value = 0;
+            _("status").innerText = "Status: Starting Pull-OTA download on ESP32...";
+            _("loaded_n_total").innerText = "";
+
+            var payload = { url: url };
+            if (filename) {
+                payload.filename = filename;
+            }
+            if (expectedSize && expectedSize > 0) {
+                payload.expectedSize = expectedSize;
+            }
+
+            fetch(domainname + "/ota?task=pull_start", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+            .then(function(resp) {
+                return resp.json().then(function(body) {
+                    return { ok: resp.ok, status: resp.status, body: body };
+                }).catch(function() {
+                    return { ok: resp.ok, status: resp.status, body: {} };
+                });
+            })
+            .then(function(result) {
+                if (!result.ok) {
+                    var msg = (result.body && result.body.error) ? result.body.error : ("HTTP " + result.status);
+                    pullOtaActive = false;
+                    setOtaControlsDisabled(false);
+                    _("status").innerText = "Status: Pull-OTA Failed";
+                    _("loaded_n_total").innerText = msg;
+                    firework.launch("Pull-OTA could not be started: " + msg, "danger", 30000);
+                    return;
+                }
+
+                firework.launch("ESP32 started downloading the update package...", "success", 5000);
+                startPullStatusPolling();
+            })
+            .catch(function(err) {
+                pullOtaActive = false;
+                setOtaControlsDisabled(false);
+                _("status").innerText = "Status: Pull-OTA Failed";
+                _("loaded_n_total").innerText = err.message;
+                firework.launch("Failed to trigger Pull-OTA: " + err.message, "danger", 30000);
+            });
+        }
+
+        function startPullStatusPolling() {
+            if (pullPollTimer) {
+                clearInterval(pullPollTimer);
+            }
+            pollPullStatus();
+            pullPollTimer = setInterval(pollPullStatus, 1000);
+        }
+
+        function stopPullStatusPolling() {
+            if (pullPollTimer) {
+                clearInterval(pullPollTimer);
+                pullPollTimer = null;
+            }
+        }
+
+        function handlePullStatusData(data) {
+            if (!data || !data.state) {
+                return;
+            }
+
+            var state = data.state;
+            var progress = (typeof data.progress === "number") ? data.progress : 0;
+            var downloaded = (typeof data.downloadedBytes === "number") ? data.downloadedBytes : 0;
+            var total = (typeof data.totalBytes === "number") ? data.totalBytes : 0;
+
+            lastPullProgress = progress;
+            lastPullDownloaded = downloaded;
+
+            if (state === "downloading") {
+                pullOtaActive = true;
+                setOtaControlsDisabled(true);
+                _("progressBar").value = Math.max(0, Math.min(100, Math.round(progress)));
+                if (total > 0) {
+                    _("status").innerText = "Status: Downloading... " + Math.round(progress) + "%";
+                    _("loaded_n_total").innerText = "Downloaded " + formatBytesMB(downloaded) + " of " + formatBytesMB(total);
+                } else {
+                    _("status").innerText = "Status: Downloading...";
+                    _("loaded_n_total").innerText = "Downloaded " + formatBytesMB(downloaded);
+                }
+            } else if (state === "installing") {
+                stopPullStatusPolling();
+                pullOtaActive = true;
+                setOtaControlsDisabled(true);
+                _("progressBar").value = 0;
+                _("status").innerText = "Status: Installing... Device is rebooting";
+                _("loaded_n_total").innerText = "Waiting for device to complete installation and come back online...";
+                firework.launch("Download completed and validated. The device will now reboot and install the update.", "success", 5000);
+                startRebootReconnectFlow();
+            } else if (state === "failed") {
+                stopPullStatusPolling();
+                pullOtaActive = false;
+                setOtaControlsDisabled(false);
+                var errMsg = data.error || "Unknown error";
+                _("progressBar").value = 0;
+                _("status").innerText = "Status: Pull-OTA Failed";
+                _("loaded_n_total").innerText = "Error: " + errMsg;
+                firework.launch("Pull-OTA failed: " + errMsg, "danger", 30000);
+            } else if (state === "idle") {
+                if (pullOtaActive) {
+                    stopPullStatusPolling();
+                    pullOtaActive = false;
+                    setOtaControlsDisabled(false);
+                }
+            }
+        }
+
+        function pollPullStatus() {
+            fetch(domainname + "/ota?task=pull_status", { cache: "no-store" })
+                .then(function(resp) {
+                    if (!resp.ok) {
+                        throw new Error("HTTP " + resp.status);
+                    }
+                    return resp.json();
+                })
+                .then(function(data) {
+                    pullPollFailures = 0;
+                    handlePullStatusData(data);
+                })
+                .catch(function(err) {
+                    pullPollFailures += 1;
+                    console.warn("Pull status poll failed (" + pullPollFailures + "):", err);
+                    if (pullPollFailures >= 3 && lastPullDownloaded > 0 && lastPullProgress >= 99) {
+                        stopPullStatusPolling();
+                        _("status").innerText = "Status: Installing... Device is rebooting";
+                        _("loaded_n_total").innerText = "Waiting for device to come back online...";
+                        startRebootReconnectFlow();
+                    } else if (pullPollFailures >= 10) {
+                        stopPullStatusPolling();
+                        pullOtaActive = false;
+                        setOtaControlsDisabled(false);
+                        _("status").innerText = "Status: Connection lost while checking OTA progress";
+                        firework.launch("Lost connection to device while monitoring Pull-OTA progress.", "danger", 30000);
+                    }
+                });
+        }
+
+        function startRebootReconnectFlow() {
+            document.cookie = "page=overview.html?v=$COMMIT_HASH" + "; path=/"; // Make sure after the reboot we go to the overview page
+
+            if (updateTimer) {
+                clearInterval(updateTimer);
+            }
+
+            action_runtime = 0;
+            updateTimer = setInterval(function() {
+                action_runtime += 1;
+                console.log("Waiting: " + action_runtime + " ticks");
+                _("progressBar").value = Math.min(100, Math.round(action_runtime));
+
+                if (action_runtime > 10) { // After ~30 seconds, start to check if we are up again
+                    /* Check if the device is up again and forward to index page if so */
+                    fetch('reboot_page.html?v=$COMMIT_HASH&' + Math.random(), {mode: 'no-cors'}).then(
+                        function() {
+                            clearInterval(updateTimer);
+                            parent.location.href = ('index.html?v=' + Math.random());
+                        }
+                    ).catch(function() {
+                        // Still rebooting
+                    });
+                }
+
+                if (action_runtime > 100) { // We reached 300 seconds but device is not ready yet
+                    firework.launch("The device seems not to be up again, or maybe we missed it. Try to reload this page or reset the device!", 'danger', 30000);
+                    clearInterval(updateTimer);
+                }
+            }, 3000);
+        }
+
+        /* =====================================================================
+         * Existing Manual File Upload OTA Logic (preserved)
+         * ===================================================================== */
+
         function validate_file() {
             document.getElementById("start_OTA_button").disabled = true;
 
@@ -125,11 +983,17 @@
                 return;
             }
 
-            document.getElementById("start_OTA_button").disabled = false;
+            if (!pullOtaActive) {
+                document.getElementById("start_OTA_button").disabled = false;
+            }
         }
 
-
         function start_OTA() {
+            if (pullOtaActive) {
+                firework.launch('A Pull-OTA update is currently in progress!', 'danger', 15000);
+                return;
+            }
+            setOtaControlsDisabled(true);
             document.getElementById("start_OTA_button").disabled = true;
 
             var file_name = document.getElementById("file_selector").value;
@@ -140,13 +1004,11 @@
             prepareOnServer();
         }
 
-
         function doRebootAfterUpdate() {
             var xhttp = new XMLHttpRequest();
             xhttp.open("GET", domainname + "/reboot", true);
             xhttp.send();
         }
-
 
         function prepareOnServer() {
             document.getElementById("status").innerText = "Status: Preparing device...";
@@ -156,7 +1018,7 @@
             var file_name = document.getElementById("file_selector").value;
             filePath = file_name.split(/[\\\/]/).pop();
 
-            /* first delete the old firmware AND empty the /firmware directory*/	
+            /* first delete the old firmware AND empty the /firmware directory*/
             xhttp.onreadystatechange = function() {
                 if (xhttp.readyState == 4) {
                     if (xhttp.status == 200) {
@@ -164,8 +1026,10 @@
                         upload();
                     } else if (xhttp.status == 0) {
                         firework.launch('Server closed the connection abruptly!', 'danger', 30000);
+                        setOtaControlsDisabled(false);
                     } else {
                         firework.launch('An error occured: ' + xhttp.responseText, 'danger', 30000);
+                        setOtaControlsDisabled(false);
                     }
                 }
             };
@@ -174,7 +1038,6 @@
             xhttp.open("GET", url, true);
             xhttp.send();
         }
-
 
         function validateMd5(md5_on_device, callback) {
             const reader = new FileReader();
@@ -191,16 +1054,15 @@
                     console.log("MD5 values are NOT equal!");
                     callback(false);
                 }
-            }
+            };
 
             var fileInput = document.getElementById("file_selector").files;
             reader.readAsArrayBuffer(fileInput[0]);
         }
 
-
         function extract() {
             var xhttp = new XMLHttpRequest();
-            /* first delete the old firmware */	
+            /* first delete the old firmware */
             xhttp.onreadystatechange = function() {
                 if (xhttp.readyState == 4) {
                     if (xhttp.status == 200) {
@@ -210,39 +1072,23 @@
                             console.log("The device will now reboot and install the update!");
                             document.getElementById("status").innerText = "Status: Installing...";
                             firework.launch('Upload completed and validated. The device will now reboot and install the update', 'success', 5000);
-                        
+
                             /* Tell it to reboot */
                             doRebootAfterUpdate();
-
-                            action_runtime = 0;
-                            updateTimer = setInterval(function() {                            
-                                action_runtime += 1;
-                                console.log("Waiting: " + action_runtime + "s");  
-                                _("progressBar").value = Math.round(action_runtime);
-
-                                if (action_runtime > 10) { // After 10 seconds, start to check if we are up again
-                                    /* Check if the device is up again and forward to index page if so */
-                                    fetch('reboot_page.html?v=$COMMIT_HASH&' + Math.random(), {mode: 'no-cors'}).then(
-                                        r=>{parent.location.href=('index.html?v=' + Math.random());}
-                                    )
-                                }
-
-                                if (action_runtime > 100) { // We reached 300 seconds but device is not ready yet
-                                    firework.launch("The device seems not do be up again, or maybe we missed it. Try to reload this page or reset the device!", 'danger', 30000);
-                                    clearInterval(updateTimer);
-                                }
-                            }, 3000);                           
+                            startRebootReconnectFlow();
                         }
                         else // No reboot required
                         {
                             document.getElementById("status").innerText = "Status: Update completed";
                             firework.launch('Update completed!', 'success', 5000);
-                            document.getElementById("file_selector").disabled = false;
+                            setOtaControlsDisabled(false);
                         }
                     } else if (xhttp.status == 0) {
                         firework.launch('Server closed the connection abruptly!', 'danger', 30000);
+                        setOtaControlsDisabled(false);
                     } else {
                         firework.launch('An error occured: ' + xhttp.responseText, 'danger', 30000);
+                        setOtaControlsDisabled(false);
                     }
                 }
             };
@@ -253,12 +1099,6 @@
             xhttp.open("GET", url, true);
             xhttp.send();
         }
-
-
-        function _(el) {
-            return document.getElementById(el);
-        }
-
 
         function upload() {
             document.getElementById("status").innerText = "Status: Uploading...";
@@ -278,9 +1118,8 @@
             ajax.send(file);
         }
 
-
         function progressHandler(event) {
-            _("loaded_n_total").innerHTML = "Uploaded " + (event.loaded / 1024 / 1024).toFixed(2) + 
+            _("loaded_n_total").innerHTML = "Uploaded " + (event.loaded / 1024 / 1024).toFixed(2) +
                     " MB of " + (event.total / 1024/ 1024).toFixed(2) + " MB";
             var percent = (event.loaded / event.total) * 100;
             _("progressBar").value = Math.round(percent);
@@ -294,7 +1133,6 @@
                 _("status").innerHTML = "Status: " + Math.round(percent) + "% uploaded...";
             }
         }
-
 
         function completeHandler(event) {
             console.log("Upload completed");
@@ -310,7 +1148,7 @@
                     else {
                         _("status").innerHTML = "Status: The file got corrupted! Please upload it again!";
                         firework.launch('Upload failed, the file got corrupted! Please upload it again!', 'danger', 30000);
-                        document.getElementById("start_OTA_button").disabled = false;
+                        setOtaControlsDisabled(false);
                     }
                 });
             }
@@ -323,19 +1161,45 @@
             }
         }
 
-
         function errorHandler(event) {
             _("status").innerHTML = "Status: Upload Failed";
             firework.launch('Upload failed!', 'danger', 30000);
-            document.getElementById("file_selector").disabled = false;
+            setOtaControlsDisabled(false);
         }
-
 
         function abortHandler(event) {
             _("status").innerHTML = "Status: Upload Aborted";
             firework.launch('Upload aborted!', 'danger', 30000);
-            document.getElementById("file_selector").disabled = false;
+            setOtaControlsDisabled(false);
         }
+
+        function initOtaPage() {
+            Promise.all([loadCurrentFirmwareInfo(), loadOtaSettings()]).then(function(results) {
+                var settings = results[1];
+
+                fetch(domainname + "/ota?task=pull_status", { cache: "no-store" })
+                    .then(function(resp) { return resp.ok ? resp.json() : null; })
+                    .then(function(statusData) {
+                        if (statusData && (statusData.state === "downloading" || statusData.state === "installing")) {
+                            handlePullStatusData(statusData);
+                            if (statusData.state === "downloading") {
+                                startPullStatusPolling();
+                            }
+                            return;
+                        }
+                        if (settings && settings.autoCheck) {
+                            checkGitHubRelease();
+                        }
+                    })
+                    .catch(function() {
+                        if (settings && settings.autoCheck) {
+                            checkGitHubRelease();
+                        }
+                    });
+            });
+        }
+
+        initOtaPage();
     </script>
 </body>
-</html> 
+</html>
